@@ -6,10 +6,12 @@
 #include "PeerManager.h"
 #include "MeshNetworkManager.h"
 #include "ESPNOWManager.h"
+#include "AudioManager.h"
 
 PeerManager peerManager;
 MeshNetworkManager network;
 ESPNOWManager espnowManager;
+AudioManager audioManager;
 
 unsigned long lastDebugMessage;
 unsigned long lastHealthSent;
@@ -23,8 +25,11 @@ void setup() {
   Serial.println("            ESP32 DIY Intercom Mesh           ");
   Serial.println("==============================================");
   
+  audioManager = AudioManager();
+
   network.init_network();
-  espnowManager.init_espnow(peerManager);
+  espnowManager.init_espnow(peerManager, audioManager);
+  audioManager.init();
 
   
   lastDebugMessage = millis();
@@ -34,6 +39,10 @@ void setup() {
 }
 
 void loop() {
+  byte* audioData;
+  size_t dataSize = 220; // Set the size of the audio data buffer
+  audioData = audioManager.recordAudio(dataSize);
+  espnowManager.send_audio_packet(audioData, dataSize);
 
   if (millis() - lastHealthSent > 1000){
     espnowManager.send_health_check();
