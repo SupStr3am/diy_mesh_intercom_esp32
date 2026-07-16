@@ -39,10 +39,8 @@ void setup() {
 }
 
 void loop() {
-  byte* audioData;
-  size_t dataSize = 220; // Set the size of the audio data buffer
-  audioData = audioManager.recordAudio(dataSize);
-  espnowManager.send_audio_packet(audioData, dataSize);
+  int16_t* audioData = audioManager.recordAudio();
+  audioManager.playAudio(audioData, sizeof(audioData));
 
   if (millis() - lastHealthSent > 1000){
     espnowManager.send_health_check();

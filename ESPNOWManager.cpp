@@ -7,6 +7,7 @@
 #include <esp_wifi.h>
 #include <cstring>
 #include "ESPNowKeys.h"
+#include "AudioManager.h"
 
 namespace {
 const char *MSG_INIT = "INIT";
@@ -61,6 +62,7 @@ void build_message(struct_message &message, const char *type, const uint8_t *pay
 } // namespace
 
 PeerManager *ESPNOWManager::peerManager = nullptr;
+AudioManager *ESPNOWManager::audioManager = nullptr;
 
 void ESPNOWManager::OnDataSent(const wifi_tx_info_t *tx_info, esp_now_send_status_t status) {
     const uint8_t *mac_addr = tx_info->des_addr;
@@ -120,7 +122,15 @@ void ESPNOWManager::OnDataRecv(const esp_now_recv_info_t *info, const uint8_t *i
         remember_audio_packet(message->sender_mac, message->timestamp);
         
         if (audioManager != nullptr) {
-            audioManager->playAudio(message->payload, sizeof(message->payload));
+            int16_t receivedData;
+            if (len == sizeof(int16_t)) {
+                memcpy(&receivedData, message->payload, sizeof(receivedData));
+                
+                Serial.printf("[ESPNOW] Received int16_t: %d\n", receivedData);
+            } else {
+                Serial.printf("[ESPNOW] Unexpected data length received: %d bytes\n", len);
+            }
+            audioManager->playAudio(&receivedData, sizeof(receivedData));
         } else {
             Serial.println("[ESPNOW] AudioManager not initialized.");
         }
