@@ -40,7 +40,8 @@ class AudioManager {
         AudioManager();
         void init();
         void playAudio(int16_t *data, size_t size);
-        int16_t* recordAudio();
+        int16_t* recordAudio(size_t &bytesReadOut);
+        int16_t* improveAudio(int16_t *data, size_t sampleCount);
 };
 
 #endif

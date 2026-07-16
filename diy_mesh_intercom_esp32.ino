@@ -20,7 +20,7 @@ void setup() {
   Serial.begin(115200);
   while(!Serial) { delay(10); }
   
-  delay(1500);
+  delay(1500); //ToDo: reduce
   Serial.println("\n=============================================");
   Serial.println("            ESP32 DIY Intercom Mesh           ");
   Serial.println("==============================================");
@@ -35,20 +35,22 @@ void setup() {
   lastDebugMessage = millis();
   lastHealthSent = millis();
   
-  network.send_broadcast_messages(peerManager);
+  //network.send_broadcast_messages(peerManager);
 }
 
 void loop() {
-  int16_t* audioData = audioManager.recordAudio();
-  audioManager.playAudio(audioData, sizeof(audioData));
-
+  size_t audioBytes = 0;
+  int16_t* audioData = audioManager.recordAudio(audioBytes);
+  audioData = audioManager.improveAudio(audioData, audioBytes / sizeof(int16_t));
+  audioManager.playAudio(audioData, audioBytes);
+  /*
   if (millis() - lastHealthSent > 1000){
     espnowManager.send_health_check();
     lastHealthSent = millis();
   }
-  
   if (millis() - lastDebugMessage > 1000){
     Serial.println("[DEBUG] " + peerManager.exportPeersToJson());
     lastDebugMessage = millis();
   }
+  */
 }

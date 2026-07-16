@@ -3,6 +3,7 @@
 #include <Wire.h>
 
 int16_t AudioManager::audioBuffer[AUDIO_BUFFER_SAMPLES] = {};
+static unsigned long lastPrint = millis();
 
 AudioManager::AudioManager() {}
 
@@ -10,15 +11,19 @@ uint8_t AudioManager::es8388Read(uint8_t reg){
     Wire.beginTransmission(ES8388_ADDRESS);
     Wire.write(reg);
 
-    if (Wire.endTransmission(false) != 0)
+    uint8_t err = Wire.endTransmission(false);
+
+    if (err != 0)
     {
+        Serial.printf("READ ERROR reg 0x%02X err=%d\n", reg, err);
         return 0xFF;
     }
 
-    Wire.requestFrom(ES8388_ADDRESS, (uint8_t)1);
+    uint8_t received = Wire.requestFrom(ES8388_ADDRESS, (uint8_t)1);
 
-    if (!Wire.available())
+    if (received != 1)
     {
+        Serial.printf("READ FAILED reg 0x%02X\n", reg);
         return 0xFF;
     }
 
@@ -46,6 +51,7 @@ bool AudioManager::es8388Write(uint8_t reg, uint8_t value){
 
         if (writeSuccessful && readback == value)
         {
+            Serial.printf("REG 0x%02X <- 0x%02X | readback 0x%02X | OK\n",reg,value,readback);
             return true;
         }
 
@@ -191,16 +197,17 @@ bool AudioManager::initES8388(){
     // ADC PGA gain: 0 dB. (0x00)
     // 0x44 
 
-    success &= es8388Write(0x09, 0x00);
+    success &= es8388Write(0x09, 0x55);
 
     // Differential analog input configuration.
+    //0x00 or 0xF0
 
     success &= es8388Write(0x0A, 0x00);
 
     // Select LIN2 and RIN2. = 0x82
     // 0x02 = onboard 3,5mm jack
 
-    success &= es8388Write(0x0B, 0x82);
+    success &= es8388Write(0x0B, 0x02);
 
     // ADC I2S format: 16-bit.
 
@@ -361,7 +368,7 @@ void AudioManager::playAudio(int16_t *data, size_t size) {
 
 }
 
-int16_t* AudioManager::recordAudio() {
+int16_t* AudioManager::recordAudio(size_t &bytesReadOut) {
     // ========================================================
     // READ AUDIO FROM ES8388 ADC
     // ========================================================
@@ -378,8 +385,119 @@ int16_t* AudioManager::recordAudio() {
     if (result != ESP_OK)
     {
         Serial.printf("[AudioManager] I2S read error: %d\n",result);
+        bytesReadOut = 0;
         return nullptr;
+    }
+    bytesReadOut = bytesRead;
+
+    // ========================================================
+    // CALCULATE AUDIO LEVEL
+    // ========================================================
+
+    int sampleCount =
+        bytesRead / sizeof(int16_t);
+
+    int64_t sum = 0;
+
+    int32_t peak = 0;
+
+
+    for (int i = 0; i < sampleCount; i++)
+    {
+        int32_t sample = audioBuffer[i];
+
+        // Get absolute sample value.
+
+        int32_t level;
+
+        if (sample < 0)
+        {
+            level = -sample;
+        }
+        else
+        {
+            level = sample;
+        }
+
+
+        sum += level;
+
+
+        if (level > peak)
+        {
+            peak = level;
+        }
+    }
+
+
+    int32_t average = 0;
+
+    if (sampleCount > 0)
+    {
+        average = sum / sampleCount;
+    }
+
+    // ========================================================
+    // PRINT LEVEL EVERY 500 ms
+    // ========================================================
+
+    if (millis() - lastPrint >= 500)
+    {
+        lastPrint = millis();
+
+
+        Serial.printf(
+            "AVG:%6ld  PEAK:%6ld  RX:%4d |",
+            average,
+            peak,
+            bytesRead
+        );
+
+
+        // ====================================================
+        // SIMPLE AUDIO LEVEL BAR
+        // ====================================================
+
+        int bars = average / 300;
+
+
+        if (bars > 50)
+        {
+            bars = 50;
+        }
+
+
+        for (int i = 0; i < bars; i++)
+        {
+            Serial.print("#");
+        }
+
+
+        Serial.println();
+        lastPrint = millis();
     }
 
     return audioBuffer;
+}
+
+int16_t* AudioManager::improveAudio(int16_t *data, size_t sampleCount) {
+    for (size_t i = 0; i < sampleCount; i++) {
+        int32_t s = data[i];
+
+        s *= 2;           // 2× louder
+
+        if (s > 32767)
+            s = 32767;
+
+        if (s < -32768)
+            s = -32768;
+
+        data[i] = s;
+    }
+
+    // Copy left sample to right
+    for (size_t i = 0; i + 1 < sampleCount; i += 2){
+        data[i + 1] = data[i];
+    }
+    return data;
 }
