@@ -350,14 +350,14 @@ void ESPNOWManager::send_health_check() {
     send_to_all_peers(reinterpret_cast<const uint8_t *>(&message), sizeof(message), false);
 }
 
-void ESPNOWManager::send_audio_packet(const uint8_t *audio_data, size_t length) {
+void ESPNOWManager::send_audio_packet(int16_t *audio_data, size_t length) {
     if (length > sizeof(struct_message::payload)) {
         Serial.printf("[ESPNOW] Audio packet size exceeds maximum payload size: %u bytes\n", (unsigned int)sizeof(struct_message::payload));
         return;
     }
 
     struct_message message;
-    build_message(message, MSG_AUDIO, audio_data, length);
+    build_message(message, MSG_AUDIO, reinterpret_cast<const uint8_t *>(audio_data), length);
     Serial.printf("[ESPNOW] Sending AUDIO to all peers - Data length: %u\n", (unsigned int)sizeof(message));
     send_to_all_peers(reinterpret_cast<const uint8_t *>(&message), sizeof(message));
 }

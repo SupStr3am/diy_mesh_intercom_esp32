@@ -41,9 +41,21 @@ void setup() {
 void loop() {
   size_t audioBytes = 0;
   int16_t* audioData = audioManager.recordAudio(audioBytes);
-  audioData = audioManager.improveAudio(audioData, audioBytes / sizeof(int16_t));
+  if (audioData == nullptr || audioBytes == 0) {
+    return;
+  }
+
+  audioData = audioManager.increaseVolume(audioData, audioBytes);
+  if (audioData == nullptr) {
+    return;
+  }
+
   audioManager.playAudio(audioData, audioBytes);
-  /*
+  //espnowManager.send_audio_packet(audioData, audioBytes);
+
+  //Serial.printf("[DEBUG] Audio bytes recorded: %u\n", (unsigned int)audioBytes);
+
+
   if (millis() - lastHealthSent > 1000){
     espnowManager.send_health_check();
     lastHealthSent = millis();
@@ -52,5 +64,4 @@ void loop() {
     Serial.println("[DEBUG] " + peerManager.exportPeersToJson());
     lastDebugMessage = millis();
   }
-  */
 }

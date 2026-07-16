@@ -3,7 +3,8 @@
 #include <Wire.h>
 
 int16_t AudioManager::audioBuffer[AUDIO_BUFFER_SAMPLES] = {};
-static unsigned long lastPrint = millis();
+int16_t AudioManager::reducedAudioBuffer[REDUCED_AUDIO_BUFFER_SAMPLES] = {};
+int16_t AudioManager::expandedAudioBuffer[AUDIO_BUFFER_SAMPLES] = {};
 
 AudioManager::AudioManager() {}
 
@@ -15,7 +16,7 @@ uint8_t AudioManager::es8388Read(uint8_t reg){
 
     if (err != 0)
     {
-        Serial.printf("READ ERROR reg 0x%02X err=%d\n", reg, err);
+        Serial.printf("[AudioManager] READ ERROR reg 0x%02X err=%d\n", reg, err);
         return 0xFF;
     }
 
@@ -23,7 +24,7 @@ uint8_t AudioManager::es8388Read(uint8_t reg){
 
     if (received != 1)
     {
-        Serial.printf("READ FAILED reg 0x%02X\n", reg);
+        Serial.printf("[AudioManager] READ FAILED reg 0x%02X\n", reg);
         return 0xFF;
     }
 
@@ -51,7 +52,7 @@ bool AudioManager::es8388Write(uint8_t reg, uint8_t value){
 
         if (writeSuccessful && readback == value)
         {
-            Serial.printf("REG 0x%02X <- 0x%02X | readback 0x%02X | OK\n",reg,value,readback);
+            Serial.printf("[AudioManager] REG 0x%02X <- 0x%02X | readback 0x%02X | OK\n",reg,value,readback);
             return true;
         }
 
@@ -345,7 +346,19 @@ void AudioManager::init() {
     Serial.println("[AudioManager] ES8388 initialization completed");
 }
 
-void AudioManager::playAudio(int16_t *data, size_t size) {
+void AudioManager::playAudio(int16_t *data, size_t bytes) {
+    if (data == nullptr || bytes == 0) {
+        Serial.println("[AudioManager] playAudio called with empty buffer.");
+        return;
+    }
+
+    size_t playbackBytes = bytes;
+    int16_t *playbackData = expandAudioPacket(data, playbackBytes);
+    if (playbackData == nullptr || playbackBytes == 0) {
+        Serial.println("[AudioManager] expandAudioPacket failed.");
+        return;
+    }
+
     // ========================================================
     // WRITE AUDIO TO ES8388 DAC
     // ========================================================
@@ -353,8 +366,8 @@ void AudioManager::playAudio(int16_t *data, size_t size) {
 
     esp_err_t result = i2s_write(
         I2S_PORT,
-        data,
-        size,
+        playbackData,
+        playbackBytes,
         &bytesWritten,
         portMAX_DELAY
     );
@@ -390,97 +403,16 @@ int16_t* AudioManager::recordAudio(size_t &bytesReadOut) {
     }
     bytesReadOut = bytesRead;
 
-    // ========================================================
-    // CALCULATE AUDIO LEVEL
-    // ========================================================
-
-    int sampleCount =
-        bytesRead / sizeof(int16_t);
-
-    int64_t sum = 0;
-
-    int32_t peak = 0;
-
-
-    for (int i = 0; i < sampleCount; i++)
-    {
-        int32_t sample = audioBuffer[i];
-
-        // Get absolute sample value.
-
-        int32_t level;
-
-        if (sample < 0)
-        {
-            level = -sample;
-        }
-        else
-        {
-            level = sample;
-        }
-
-
-        sum += level;
-
-
-        if (level > peak)
-        {
-            peak = level;
-        }
-    }
-
-
-    int32_t average = 0;
-
-    if (sampleCount > 0)
-    {
-        average = sum / sampleCount;
-    }
-
-    // ========================================================
-    // PRINT LEVEL EVERY 500 ms
-    // ========================================================
-
-    if (millis() - lastPrint >= 500)
-    {
-        lastPrint = millis();
-
-
-        Serial.printf(
-            "AVG:%6ld  PEAK:%6ld  RX:%4d |",
-            average,
-            peak,
-            bytesRead
-        );
-
-
-        // ====================================================
-        // SIMPLE AUDIO LEVEL BAR
-        // ====================================================
-
-        int bars = average / 300;
-
-
-        if (bars > 50)
-        {
-            bars = 50;
-        }
-
-
-        for (int i = 0; i < bars; i++)
-        {
-            Serial.print("#");
-        }
-
-
-        Serial.println();
-        lastPrint = millis();
-    }
-
-    return audioBuffer;
+    return reduceAudioPacket(audioBuffer, bytesReadOut);
 }
 
-int16_t* AudioManager::improveAudio(int16_t *data, size_t sampleCount) {
+int16_t* AudioManager::increaseVolume(int16_t *data, size_t bytes) {
+    if (data == nullptr || bytes == 0) {
+        Serial.println("[AudioManager] increaseVolume called with empty buffer.");
+        return nullptr;
+    }
+
+    size_t sampleCount = bytes / sizeof(int16_t);
     for (size_t i = 0; i < sampleCount; i++) {
         int32_t s = data[i];
 
@@ -495,9 +427,46 @@ int16_t* AudioManager::improveAudio(int16_t *data, size_t sampleCount) {
         data[i] = s;
     }
 
-    // Copy left sample to right
-    for (size_t i = 0; i + 1 < sampleCount; i += 2){
-        data[i + 1] = data[i];
-    }
     return data;
+}
+
+int16_t* AudioManager::reduceAudioPacket(const int16_t *data, size_t &bytes) {
+    if (data == nullptr || bytes < (2 * sizeof(int16_t))) {
+        bytes = 0;
+        return nullptr;
+    }
+
+    size_t sampleCount = bytes / sizeof(int16_t);
+    if (sampleCount > AUDIO_BUFFER_SAMPLES) {
+        sampleCount = AUDIO_BUFFER_SAMPLES;
+    }
+
+    size_t newSampleCount = sampleCount / 2;
+    for (size_t i = 0; i < newSampleCount; ++i) {
+        reducedAudioBuffer[i] = data[i * 2];
+    }
+
+    bytes = newSampleCount * sizeof(int16_t);
+    return reducedAudioBuffer;
+}
+
+int16_t* AudioManager::expandAudioPacket(const int16_t *data, size_t &bytes) {
+    if (data == nullptr || bytes == 0) {
+        bytes = 0;
+        return nullptr;
+    }
+
+    size_t sampleCount = bytes / sizeof(int16_t);
+    if (sampleCount > REDUCED_AUDIO_BUFFER_SAMPLES) {
+        sampleCount = REDUCED_AUDIO_BUFFER_SAMPLES;
+    }
+
+    size_t newSampleCount = sampleCount * 2;
+    for (size_t i = 0; i < sampleCount; ++i) {
+        expandedAudioBuffer[i * 2] = data[i];
+        expandedAudioBuffer[i * 2 + 1] = data[i]; // Duplicate the sample for stereo
+    }
+
+    bytes = newSampleCount * sizeof(int16_t);
+    return expandedAudioBuffer;
 }
