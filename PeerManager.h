@@ -15,6 +15,7 @@ class PeerManager {
         List<Peer*> &get_peers();
         String exportPeersToJson();
         static List<Peer*> readPeersFromJson(const String &jsonString);
+        size_t getPeerCount() const { return peers.getSize(); }
 };
 
 #endif

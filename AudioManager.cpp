@@ -3,8 +3,11 @@
 #include <Wire.h>
 
 int16_t AudioManager::audioBuffer[AUDIO_BUFFER_SAMPLES] = {};
-int16_t AudioManager::reducedAudioBuffer[REDUCED_AUDIO_BUFFER_SAMPLES] = {};
+int16_t AudioManager::reducedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2] = {};
+uint8_t AudioManager::compressedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2] = {};
+int16_t AudioManager::decompressedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2] = {};
 int16_t AudioManager::expandedAudioBuffer[AUDIO_BUFFER_SAMPLES] = {};
+
 
 AudioManager::AudioManager() {}
 
@@ -309,6 +312,21 @@ void AudioManager::init() {
 
     Wire.setClock(50000);
 
+
+    // --------------------------------------------------------
+    // START ES8388
+    // --------------------------------------------------------
+
+    if (!initES8388())
+    {
+        Serial.println("[AudioManager] ES8388 initialization failed.");
+
+        while (true)
+        {
+            delay(1000);
+        }
+    }
+
     // --------------------------------------------------------
     // START I2S
     // --------------------------------------------------------
@@ -328,35 +346,22 @@ void AudioManager::init() {
     Serial.println("[AudioManager] I2S initialization completed.");
 
 
-    // --------------------------------------------------------
-    // START ES8388
-    // --------------------------------------------------------
-
-    if (!initES8388())
-    {
-        Serial.println("[AudioManager] ES8388 initialization failed.");
-
-        while (true)
-        {
-            delay(1000);
-        }
-    }
-
 
     Serial.println("[AudioManager] ES8388 initialization completed");
 }
 
-void AudioManager::playAudio(int16_t *data, size_t bytes) {
+size_t AudioManager::playAudio(const uint8_t *data, size_t bytes) {
     if (data == nullptr || bytes == 0) {
         Serial.println("[AudioManager] playAudio called with empty buffer.");
-        return;
+        return 0;
     }
 
-    size_t playbackBytes = bytes;
-    int16_t *playbackData = expandAudioPacket(data, playbackBytes);
-    if (playbackData == nullptr || playbackBytes == 0) {
-        Serial.println("[AudioManager] expandAudioPacket failed.");
-        return;
+    int16_t* decompressedAudio = decompress_audio_from_8bit(data, bytes);
+    int16_t* playbackData = expandAudioPacket(decompressedAudio, bytes);
+
+    if (playbackData == nullptr || bytes == 0) {
+        Serial.println("[AudioManager] playAudio called with empty buffer.");
+        return 0;
     }
 
     // ========================================================
@@ -367,7 +372,7 @@ void AudioManager::playAudio(int16_t *data, size_t bytes) {
     esp_err_t result = i2s_write(
         I2S_PORT,
         playbackData,
-        playbackBytes,
+        bytes,
         &bytesWritten,
         portMAX_DELAY
     );
@@ -376,16 +381,17 @@ void AudioManager::playAudio(int16_t *data, size_t bytes) {
     if (result != ESP_OK)
     {
         Serial.printf("[AudioManager] I2S write error: %d\n",result);
-        return;
+        return 0;
     }
 
+    return bytesWritten;
 }
 
-int16_t* AudioManager::recordAudio(size_t &bytesReadOut) {
+uint8_t* AudioManager::recordAudio(size_t &bytesRead) {
     // ========================================================
     // READ AUDIO FROM ES8388 ADC
     // ========================================================
-    size_t bytesRead = 0;
+    bytesRead = 0;
 
     esp_err_t result = i2s_read(
         I2S_PORT,
@@ -398,12 +404,15 @@ int16_t* AudioManager::recordAudio(size_t &bytesReadOut) {
     if (result != ESP_OK)
     {
         Serial.printf("[AudioManager] I2S read error: %d\n",result);
-        bytesReadOut = 0;
+        bytesRead = 0;
         return nullptr;
     }
-    bytesReadOut = bytesRead;
 
-    return reduceAudioPacket(audioBuffer, bytesReadOut);
+    int16_t* increasedVolumeAudio = increaseVolume(audioBuffer, bytesRead);
+    int16_t* reducedAudio = reduceAudioPacket(increasedVolumeAudio, bytesRead);
+    uint8_t* compressedAudio = compress_audio_to_8bit(reducedAudio, bytesRead);
+
+    return compressedAudio;
 }
 
 int16_t* AudioManager::increaseVolume(int16_t *data, size_t bytes) {
@@ -457,8 +466,8 @@ int16_t* AudioManager::expandAudioPacket(const int16_t *data, size_t &bytes) {
     }
 
     size_t sampleCount = bytes / sizeof(int16_t);
-    if (sampleCount > REDUCED_AUDIO_BUFFER_SAMPLES) {
-        sampleCount = REDUCED_AUDIO_BUFFER_SAMPLES;
+    if (sampleCount > AUDIO_BUFFER_SAMPLES / 2) {
+        sampleCount = AUDIO_BUFFER_SAMPLES / 2;
     }
 
     size_t newSampleCount = sampleCount * 2;
@@ -469,4 +478,65 @@ int16_t* AudioManager::expandAudioPacket(const int16_t *data, size_t &bytes) {
 
     bytes = newSampleCount * sizeof(int16_t);
     return expandedAudioBuffer;
+}
+
+uint8_t AudioManager::linear_to_alaw(int16_t pcm_val) {
+    int mask = 0xA5;
+    int sign = (pcm_val & 0x8000) >> 8;
+    if (sign) pcm_val = -pcm_val;
+    if (pcm_val > 32635) pcm_val = 32635;
+
+    int exponent = 7;
+    for (int segment = 0x4000; segment > 0x00FF; segment >>= 1) {
+        if ((pcm_val & segment) == 0) {
+            exponent--;
+        } else {
+            break;
+        }
+    }
+
+    int mantissa;
+    if (exponent == 0) {
+        mantissa = (pcm_val >> 4) & 0x0F;
+    } else {
+        mantissa = (pcm_val >> (exponent + 3)) & 0x0F;
+    }
+
+    return (uint8_t)((sign | (exponent << 4) | mantissa) ^ mask);
+}
+
+uint8_t* AudioManager::compress_audio_to_8bit(const int16_t* data, size_t &bytes) {
+    size_t sample_count = bytes / sizeof(int16_t);
+    for (size_t i = 0; i < sample_count; i++) {
+        compressedAudioBuffer[i] = linear_to_alaw(data[i]);
+    }
+    // Bei 8-Bit entspricht 1 Sample exakt 1 Byte
+    bytes = sample_count;
+    return compressedAudioBuffer;
+}
+
+int16_t AudioManager::alaw_to_linear(uint8_t alaw_val) {
+    int mask = 0xA5;
+    alaw_val ^= mask;
+    
+    int sign = alaw_val & 0x80;
+    int exponent = (alaw_val & 0x70) >> 4;
+    int mantissa = alaw_val & 0x0F;
+    
+    int t = (mantissa << 4) + 8;
+    if (exponent > 0) {
+        t += 0x100;
+        t <<= (exponent - 1);
+    }
+    
+    return (sign) ? -t : t;
+}
+
+int16_t* AudioManager::decompress_audio_from_8bit(const uint8_t* data, size_t &bytes) {
+    size_t sample_count = bytes;
+    for (size_t i = 0; i < sample_count; i++) {
+        decompressedAudioBuffer[i] = alaw_to_linear(data[i]);
+    }
+    bytes = sample_count * sizeof(int16_t);
+    return decompressedAudioBuffer;
 }

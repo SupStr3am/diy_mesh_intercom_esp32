@@ -26,15 +26,15 @@ constexpr int PIN_I2S_IN = 33;
 // ============================================================
 constexpr uint8_t ES8388_ADDRESS = 0x10;
 constexpr i2s_port_t I2S_PORT = I2S_NUM_0;
-constexpr uint32_t SAMPLE_RATE = 44100;
-constexpr size_t AUDIO_BUFFER_SAMPLES = 220;
-constexpr size_t REDUCED_AUDIO_BUFFER_SAMPLES = AUDIO_BUFFER_SAMPLES / 2;
-static_assert((AUDIO_BUFFER_SAMPLES % 2) == 0, "AUDIO_BUFFER_SAMPLES must be even");
+constexpr uint32_t SAMPLE_RATE = 11000;
+constexpr size_t AUDIO_BUFFER_SAMPLES = 440;
 
 class AudioManager {
     private:
         static int16_t audioBuffer[AUDIO_BUFFER_SAMPLES];
-        static int16_t reducedAudioBuffer[REDUCED_AUDIO_BUFFER_SAMPLES];
+        static int16_t reducedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2];
+        static uint8_t compressedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2];
+        static int16_t decompressedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2];
         static int16_t expandedAudioBuffer[AUDIO_BUFFER_SAMPLES];
         uint8_t es8388Read(uint8_t reg);
         bool es8388Write(uint8_t reg, uint8_t value);
@@ -42,11 +42,15 @@ class AudioManager {
         bool initES8388();
         int16_t* reduceAudioPacket(const int16_t *data, size_t &bytes);
         int16_t* expandAudioPacket(const int16_t *data, size_t &bytes);
+        uint8_t linear_to_alaw(int16_t pcm_val);
+        uint8_t* compress_audio_to_8bit(const int16_t* data, size_t &bytes);
+        int16_t alaw_to_linear(uint8_t alaw_val);
+        int16_t* decompress_audio_from_8bit(const uint8_t* data, size_t &bytes);
     public:
         AudioManager();
         void init();
-        void playAudio(int16_t *data, size_t size);
-        int16_t* recordAudio(size_t &bytesReadOut);
+        size_t playAudio(const uint8_t *data, size_t bytes);
+        uint8_t* recordAudio(size_t &bytesRead);
         int16_t* increaseVolume(int16_t *data, size_t bytes);
 };
 

@@ -7,8 +7,9 @@
 
 class MeshNetworkManager {
     public:
+        static uint8_t broadcast_mac[6];
         static void init_network();
-        static void send_broadcast_messages(PeerManager &peerManager);
+        static void add_broadcast_peer();
 };
 
 #endif

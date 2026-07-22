@@ -15,6 +15,10 @@ AudioManager audioManager;
 
 unsigned long lastDebugMessage;
 unsigned long lastHealthSent;
+unsigned long loopTime;
+unsigned long count  = 0;
+bool searchingNetworkPhase = true;
+unsigned long lastBroadcastSent;
 
 void setup() {
   Serial.begin(115200);
@@ -34,34 +38,56 @@ void setup() {
   
   lastDebugMessage = millis();
   lastHealthSent = millis();
-  
-  //network.send_broadcast_messages(peerManager);
+  loopTime = millis();
+  lastBroadcastSent = millis();
+
+  network.add_broadcast_peer();
 }
 
 void loop() {
-  size_t audioBytes = 0;
-  int16_t* audioData = audioManager.recordAudio(audioBytes);
-  if (audioData == nullptr || audioBytes == 0) {
-    return;
+  //==========================================
+  // Start Sequence
+  //==========================================
+
+  if (searchingNetworkPhase) {
+    if (millis() - lastBroadcastSent >= 5000) {
+      if (peerManager.getPeerCount() == 0) {
+          Serial.println("[Network] No peers available, sending broadcast discovery.");
+          ESPNOWManager::send_init(MeshNetworkManager::broadcast_mac);
+      } else {
+          Serial.println("[Network] Peers found, exiting discovery phase.");
+          searchingNetworkPhase = false;
+      }
+      lastBroadcastSent = millis();}
   }
+  
 
-  audioData = audioManager.increaseVolume(audioData, audioBytes);
-  if (audioData == nullptr) {
-    return;
-  }
+  //==========================================
+  // Normal Operation
+  //==========================================
 
-  audioManager.playAudio(audioData, audioBytes);
-  //espnowManager.send_audio_packet(audioData, audioBytes);
+  else {
+    size_t audioBytes = 0;
+    uint8_t* audioData = audioManager.recordAudio(audioBytes);
+    if (count % 1 == 0) {
+      espnowManager.send_audio_packet(audioData, audioBytes);
+    }
 
-  //Serial.printf("[DEBUG] Audio bytes recorded: %u\n", (unsigned int)audioBytes);
+    /*
+    if (millis() - lastHealthSent > 1000){
+      espnowManager.send_health_check();
+      lastHealthSent = millis();
+    }
+    if (millis() - lastDebugMessage > 1000){
+      Serial.println("[DEBUG] " + peerManager.exportPeersToJson());
+      lastDebugMessage = millis();
+    }
+    */
 
+    //delay(10);
 
-  if (millis() - lastHealthSent > 1000){
-    espnowManager.send_health_check();
-    lastHealthSent = millis();
-  }
-  if (millis() - lastDebugMessage > 1000){
-    Serial.println("[DEBUG] " + peerManager.exportPeersToJson());
-    lastDebugMessage = millis();
+    Serial.printf("[DEBUG] Loop time: %lu ms | Audio bytes: %u\n", millis() - loopTime, (unsigned int)audioBytes);
+    loopTime = millis();
+    count++;
   }
 }

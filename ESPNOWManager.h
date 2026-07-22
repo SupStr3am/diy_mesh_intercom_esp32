@@ -32,7 +32,7 @@ class ESPNOWManager {
         static void send_new_peer_notification(const uint8_t *new_peer_addr, const uint8_t *recieved_mac);
         static void send_known_peers_information(const uint8_t *peer_addr);
         static void send_health_check();
-        static void send_audio_packet(int16_t *audio_data, size_t length);
+        static void send_audio_packet(uint8_t *audio_data, size_t length);
         static void forward_message(const struct_message *message, List<Peer*> excludePeers = List<Peer*>());
 };
 
