@@ -2,11 +2,12 @@
 #include "driver/i2s.h"
 #include <Wire.h>
 
-int16_t AudioManager::audioBuffer[AUDIO_BUFFER_SAMPLES] = {};
+int16_t AudioManager::inputAudioBuffer[AUDIO_BUFFER_SAMPLES] = {};
 int16_t AudioManager::reducedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2] = {};
 uint8_t AudioManager::compressedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2] = {};
 int16_t AudioManager::decompressedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2] = {};
 int16_t AudioManager::expandedAudioBuffer[AUDIO_BUFFER_SAMPLES] = {};
+uint8_t AudioManager::outputAudioBuffer[AUDIO_BUFFER_SAMPLES * 2] = {};
 
 
 AudioManager::AudioManager() {}
@@ -91,8 +92,8 @@ bool AudioManager::initI2S(){
     config.use_apll = false;
     config.tx_desc_auto_clear = true;
 
-    // 44.1 kHz × 256
-    config.fixed_mclk = 11289600;
+    // 22 kHz × 256
+    config.fixed_mclk = SAMPLE_RATE * 256;
 
 
     // --------------------------------------------------------
@@ -395,8 +396,8 @@ uint8_t* AudioManager::recordAudio(size_t &bytesRead) {
 
     esp_err_t result = i2s_read(
         I2S_PORT,
-        audioBuffer,
-        sizeof(audioBuffer),
+        inputAudioBuffer,
+        sizeof(inputAudioBuffer),
         &bytesRead,
         portMAX_DELAY
     );
@@ -408,7 +409,7 @@ uint8_t* AudioManager::recordAudio(size_t &bytesRead) {
         return nullptr;
     }
 
-    int16_t* increasedVolumeAudio = increaseVolume(audioBuffer, bytesRead);
+    int16_t* increasedVolumeAudio = increaseVolume(inputAudioBuffer, bytesRead);
     int16_t* reducedAudio = reduceAudioPacket(increasedVolumeAudio, bytesRead);
     uint8_t* compressedAudio = compress_audio_to_8bit(reducedAudio, bytesRead);
 
@@ -539,4 +540,19 @@ int16_t* AudioManager::decompress_audio_from_8bit(const uint8_t* data, size_t &b
     }
     bytes = sample_count * sizeof(int16_t);
     return decompressedAudioBuffer;
+}
+
+void AudioManager::addtoOutputBuffer(const uint8_t *data, size_t bytes) {
+    if (data == nullptr || bytes == 0) {
+        return;
+    }
+    memmove(outputAudioBuffer, outputAudioBuffer + bytes, sizeof(outputAudioBuffer) - bytes);
+    memcpy(outputAudioBuffer + (sizeof(outputAudioBuffer) - bytes), data, bytes);
+}
+
+void AudioManager::getfromOutputBuffer(uint8_t *data, size_t bytes) {
+    if (data == nullptr || bytes == 0) {
+        return;
+    }
+    memcpy(data, outputAudioBuffer, bytes);
 }

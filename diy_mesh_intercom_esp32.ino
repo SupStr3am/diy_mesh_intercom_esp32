@@ -20,11 +20,13 @@ unsigned long count  = 0;
 bool searchingNetworkPhase = true;
 unsigned long lastBroadcastSent;
 
+TaskHandle_t TaskHandle = NULL;
+
 void setup() {
   Serial.begin(115200);
   while(!Serial) { delay(10); }
   
-  delay(1500); //ToDo: reduce
+  delay(1500);
   Serial.println("\n=============================================");
   Serial.println("            ESP32 DIY Intercom Mesh           ");
   Serial.println("==============================================");
@@ -44,7 +46,23 @@ void setup() {
   network.add_broadcast_peer();
 }
 
+//==========================================
+// Record and Send Audio Task
+//==========================================
+
+void recordAndSendAudio(void * pvParameters) {
+  while (true) {
+    loopTime = millis();
+    size_t audioBytes = 0;
+    uint8_t* audioData = audioManager.recordAudio(audioBytes);
+    espnowManager.send_audio_packet(audioData, audioBytes);
+
+    vTaskDelay(pdMS_TO_TICKS(10)); // Adjust the delay as needed
+  }
+}
+
 void loop() {
+  loopTime = millis();
   //==========================================
   // Start Sequence
   //==========================================
@@ -57,6 +75,16 @@ void loop() {
       } else {
           Serial.println("[Network] Peers found, exiting discovery phase.");
           searchingNetworkPhase = false;
+          // Start the audio recording and sending task
+          xTaskCreatePinnedToCore(
+            recordAndSendAudio, // Function name
+            "Record and Send Audio",         // Text name
+            10000,              // Stack size
+            NULL,               // Parameter
+            1,                  // Priority
+            &TaskHandle,       // Task handle reference
+            1                   // Core ID (0 or 1)
+          );
       }
       lastBroadcastSent = millis();}
   }
@@ -67,10 +95,11 @@ void loop() {
   //==========================================
 
   else {
-    size_t audioBytes = 0;
-    uint8_t* audioData = audioManager.recordAudio(audioBytes);
-    if (count % 1 == 0) {
-      espnowManager.send_audio_packet(audioData, audioBytes);
+
+    if (sizeof(AudioManager::outputAudioBuffer) > AudioManager::getAudioBufferSamples() / 2) {
+      uint8_t outputAudioData[AudioManager::getAudioBufferSamples() / 2] = {};
+      audioManager.getfromOutputBuffer(outputAudioData, sizeof(outputAudioData));
+      audioManager.playAudio(outputAudioData, sizeof(outputAudioData));
     }
 
     /*
@@ -78,16 +107,11 @@ void loop() {
       espnowManager.send_health_check();
       lastHealthSent = millis();
     }
-    if (millis() - lastDebugMessage > 1000){
-      Serial.println("[DEBUG] " + peerManager.exportPeersToJson());
-      lastDebugMessage = millis();
-    }
     */
 
-    //delay(10);
+    delay(10);
 
-    Serial.printf("[DEBUG] Loop time: %lu ms | Audio bytes: %u\n", millis() - loopTime, (unsigned int)audioBytes);
-    loopTime = millis();
+    //Serial.printf("[DEBUG] Loop time: %lu ms\n", millis() - loopTime);
     count++;
   }
 }
