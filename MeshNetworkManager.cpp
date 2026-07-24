@@ -5,7 +5,6 @@
 #include "Peer.h"
 #include "PeerManager.h"
 #include "ESPNOWManager.h"
-#include "ESPNowKeys.h"
 
 uint8_t MeshNetworkManager::broadcast_mac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 

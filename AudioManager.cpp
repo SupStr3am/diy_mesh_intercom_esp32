@@ -1,6 +1,7 @@
 #include "AudioManager.h"
 #include "driver/i2s.h"
 #include <Wire.h>
+#include "Config.h"
 
 int16_t AudioManager::inputAudioBuffer[AUDIO_BUFFER_SAMPLES] = {};
 int16_t AudioManager::reducedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2] = {};

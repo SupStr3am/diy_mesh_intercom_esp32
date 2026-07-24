@@ -6,7 +6,6 @@
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <cstring>
-#include "ESPNowKeys.h"
 #include "AudioManager.h"
 
 namespace {

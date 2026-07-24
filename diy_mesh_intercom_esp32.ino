@@ -7,6 +7,7 @@
 #include "MeshNetworkManager.h"
 #include "ESPNOWManager.h"
 #include "AudioManager.h"
+#include "Config.h"
 
 PeerManager peerManager;
 MeshNetworkManager network;
@@ -96,8 +97,8 @@ void loop() {
 
   else {
 
-    if (sizeof(AudioManager::outputAudioBuffer) > AudioManager::getAudioBufferSamples() / 2) {
-      uint8_t outputAudioData[AudioManager::getAudioBufferSamples() / 2] = {};
+    if (sizeof(AudioManager::outputAudioBuffer) > AUDIO_BUFFER_SAMPLES / 2) {
+      uint8_t outputAudioData[AUDIO_BUFFER_SAMPLES / 2] = {};
       audioManager.getfromOutputBuffer(outputAudioData, sizeof(outputAudioData));
       audioManager.playAudio(outputAudioData, sizeof(outputAudioData));
     }
