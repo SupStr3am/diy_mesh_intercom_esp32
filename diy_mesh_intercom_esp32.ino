@@ -96,12 +96,8 @@ void loop() {
   //==========================================
 
   else {
-
-    if (sizeof(AudioManager::outputAudioBuffer) > AUDIO_BUFFER_SAMPLES / 2) {
-      uint8_t outputAudioData[AUDIO_BUFFER_SAMPLES / 2] = {};
-      audioManager.getfromOutputBuffer(outputAudioData, sizeof(outputAudioData));
-      audioManager.playAudio(outputAudioData, sizeof(outputAudioData));
-    }
+    int16_t* mixedAudio = audioManager.getMixedAudio(peerManager);
+    audioManager.playAudio(mixedAudio, AUDIO_BUFFER_SAMPLES * sizeof(int16_t));
 
     /*
     if (millis() - lastHealthSent > 1000){

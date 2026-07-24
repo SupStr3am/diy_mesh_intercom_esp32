@@ -8,8 +8,6 @@ int16_t AudioManager::reducedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2] = {};
 uint8_t AudioManager::compressedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2] = {};
 int16_t AudioManager::decompressedAudioBuffer[AUDIO_BUFFER_SAMPLES / 2] = {};
 int16_t AudioManager::expandedAudioBuffer[AUDIO_BUFFER_SAMPLES] = {};
-uint8_t AudioManager::outputAudioBuffer[AUDIO_BUFFER_SAMPLES * 2] = {};
-
 
 AudioManager::AudioManager() {}
 
@@ -352,20 +350,7 @@ void AudioManager::init() {
     Serial.println("[AudioManager] ES8388 initialization completed");
 }
 
-size_t AudioManager::playAudio(const uint8_t *data, size_t bytes) {
-    if (data == nullptr || bytes == 0) {
-        Serial.println("[AudioManager] playAudio called with empty buffer.");
-        return 0;
-    }
-
-    int16_t* decompressedAudio = decompress_audio_from_8bit(data, bytes);
-    int16_t* playbackData = expandAudioPacket(decompressedAudio, bytes);
-
-    if (playbackData == nullptr || bytes == 0) {
-        Serial.println("[AudioManager] playAudio called with empty buffer.");
-        return 0;
-    }
-
+size_t AudioManager::playAudio(int16_t *data, size_t bytes) {
     // ========================================================
     // WRITE AUDIO TO ES8388 DAC
     // ========================================================
@@ -373,7 +358,7 @@ size_t AudioManager::playAudio(const uint8_t *data, size_t bytes) {
 
     esp_err_t result = i2s_write(
         I2S_PORT,
-        playbackData,
+        data,
         bytes,
         &bytesWritten,
         portMAX_DELAY
@@ -411,7 +396,7 @@ uint8_t* AudioManager::recordAudio(size_t &bytesRead) {
     }
 
     int16_t* increasedVolumeAudio = increaseVolume(inputAudioBuffer, bytesRead);
-    int16_t* reducedAudio = reduceAudioPacket(increasedVolumeAudio, bytesRead);
+    int16_t* reducedAudio = stereo_to_mono(increasedVolumeAudio, bytesRead);
     uint8_t* compressedAudio = compress_audio_to_8bit(reducedAudio, bytesRead);
 
     return compressedAudio;
@@ -441,7 +426,7 @@ int16_t* AudioManager::increaseVolume(int16_t *data, size_t bytes) {
     return data;
 }
 
-int16_t* AudioManager::reduceAudioPacket(const int16_t *data, size_t &bytes) {
+int16_t* AudioManager::stereo_to_mono(const int16_t *data, size_t &bytes) {
     if (data == nullptr || bytes < (2 * sizeof(int16_t))) {
         bytes = 0;
         return nullptr;
@@ -461,7 +446,7 @@ int16_t* AudioManager::reduceAudioPacket(const int16_t *data, size_t &bytes) {
     return reducedAudioBuffer;
 }
 
-int16_t* AudioManager::expandAudioPacket(const int16_t *data, size_t &bytes) {
+int16_t* AudioManager::mono_to_stereo(const int16_t *data, size_t &bytes) {
     if (data == nullptr || bytes == 0) {
         bytes = 0;
         return nullptr;
@@ -543,17 +528,43 @@ int16_t* AudioManager::decompress_audio_from_8bit(const uint8_t* data, size_t &b
     return decompressedAudioBuffer;
 }
 
-void AudioManager::addtoOutputBuffer(const uint8_t *data, size_t bytes) {
+int16_t* AudioManager::outputAudioManipulation(uint8_t *data, size_t &bytes) {
     if (data == nullptr || bytes == 0) {
-        return;
+        Serial.println("[AudioManager] outputAudioManipulation called with empty buffer.");
+        return nullptr;
     }
-    memmove(outputAudioBuffer, outputAudioBuffer + bytes, sizeof(outputAudioBuffer) - bytes);
-    memcpy(outputAudioBuffer + (sizeof(outputAudioBuffer) - bytes), data, bytes);
+
+    int16_t* decompressedAudio = decompress_audio_from_8bit(data, bytes);
+    int16_t* expandedAudio = mono_to_stereo(decompressedAudio, bytes);
+    int16_t* increasedVolumeAudio = increaseVolume(expandedAudio, bytes);
+
+    return increasedVolumeAudio;
 }
 
-void AudioManager::getfromOutputBuffer(uint8_t *data, size_t bytes) {
-    if (data == nullptr || bytes == 0) {
-        return;
+int16_t* AudioManager::getMixedAudio(PeerManager &peerManager) {
+    static int16_t mixedAudioBuffer[AUDIO_BUFFER_SAMPLES] = {};
+    const size_t peerCount = peerManager.getPeerCount();
+
+    if (peerCount == 0) {
+        memset(mixedAudioBuffer, 0, sizeof(mixedAudioBuffer));
+        return mixedAudioBuffer;
     }
-    memcpy(data, outputAudioBuffer, bytes);
+
+    for (size_t j = 0; j < AUDIO_BUFFER_SAMPLES; ++j) {
+        int32_t sum = 0;
+
+        for (size_t i = 0; i < peerCount; ++i) {
+            Peer* peer = peerManager.get_peers()[i];
+            int16_t* peerAudioBuffer = peer->getAudioBuffer();
+            sum += peerAudioBuffer[j];
+        }
+
+        int32_t s = sum / static_cast<int32_t>(peerCount);
+        if (s > 32767) s = 32767;
+        if (s < -32768) s = -32768;
+
+        mixedAudioBuffer[j] = static_cast<int16_t>(s);
+    }
+
+    return mixedAudioBuffer;
 }

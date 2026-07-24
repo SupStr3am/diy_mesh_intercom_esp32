@@ -1,3 +1,6 @@
+#include "driver/i2s.h"
+#include <Wire.h>
+
 #ifndef CONFIG_H
 #define CONFIG_H
 
@@ -23,5 +26,7 @@ constexpr uint8_t ES8388_ADDRESS = 0x10;
 constexpr i2s_port_t I2S_PORT = I2S_NUM_0;
 constexpr uint32_t SAMPLE_RATE = 22000;
 constexpr size_t AUDIO_BUFFER_SAMPLES = 440;
+
+constexpr size_t OUTPUT_AUDIO_BUFFER_SIZE = 4;
 
 #endif

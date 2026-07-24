@@ -9,9 +9,33 @@ uint8_t *Peer::getMac() {
     return mac;
 }
 
+unsigned long Peer::getLastHealthCheck() {
+    return lastHealthCheck;
+}
+
 bool Peer::isInReach() {
     return inReach;
 }
+
+int16_t *Peer::getAudioBuffer() {
+    return audioBuffer;
+}
+
+void Peer::getfromAudioBuffer(int16_t *data, size_t bytes) {
+    if (data == nullptr || bytes == 0) {
+        return;
+    }
+    memcpy(data, audioBuffer, bytes);
+}
+
+void Peer::addtoAudioBuffer(int16_t *data, size_t bytes) {
+    if (data == nullptr || bytes == 0) {
+        return;
+    }
+    memmove(audioBuffer, audioBuffer + bytes / sizeof(int16_t), sizeof(audioBuffer) - bytes);
+    memcpy(audioBuffer + (sizeof(audioBuffer) - bytes) / sizeof(int16_t), data, bytes);
+}
+
 
 void Peer::updateLastHealthCheck() {
     lastHealthCheck = millis();
@@ -27,16 +51,7 @@ void Peer::setReachable(bool reachable) {
                   reachable ? "true" : "false");
 }
 
-unsigned long Peer::getLastHealthCheck() {
-    return lastHealthCheck;
-}
 
-String Peer::getMacString() {
-    char mac_str[18]; // 17 characters for MAC + 1 null terminator
-    snprintf(mac_str, sizeof(mac_str), "%02X:%02X:%02X:%02X:%02X:%02X",
-             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    return String(mac_str);
-}
 
 uint8_t *Peer::parseMacString(const String &macStr) {
     uint8_t *mac = new uint8_t[6];

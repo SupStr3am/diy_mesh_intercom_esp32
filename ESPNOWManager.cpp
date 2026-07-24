@@ -96,12 +96,17 @@ void ESPNOWManager::OnDataRecv(const esp_now_recv_info_t *info, const uint8_t *i
         send_new_peer_notification(mac, mac);
         send_known_peers_information(mac);  
     }
+
+    Peer *peer = peerManager->getPeer(mac);
+
     if (strncmp(message->message_type, MSG_AUDIO, sizeof(message->message_type)) == 0) {
         if (is_seen_audio_packet(message->sender_mac, message->timestamp)) {
             return;
         }
         remember_audio_packet(message->sender_mac, message->timestamp);
-        audioManager->addtoOutputBuffer(message->payload, sizeof(message->payload)); 
+        size_t bytes = sizeof(message->payload);
+        int16_t* audioPacket = audioManager->outputAudioManipulation(const_cast<uint8_t*>(message->payload), bytes);
+        peer->addtoAudioBuffer(audioPacket, bytes);
         
         List<Peer*> excludePeers = List<Peer*>({peerManager->getPeer(mac)});
         //forward_message(message, excludePeers);
