@@ -29,4 +29,6 @@ constexpr size_t AUDIO_BUFFER_SAMPLES = 440;
 
 constexpr size_t OUTPUT_AUDIO_BUFFER_SIZE = 4;
 
+constexpr size_t VOLUME_INCREASE_FACTOR = 2;
+
 #endif

@@ -395,8 +395,7 @@ uint8_t* AudioManager::recordAudio(size_t &bytesRead) {
         return nullptr;
     }
 
-    int16_t* increasedVolumeAudio = increaseVolume(inputAudioBuffer, bytesRead);
-    int16_t* reducedAudio = stereo_to_mono(increasedVolumeAudio, bytesRead);
+    int16_t* reducedAudio = stereo_to_mono(inputAudioBuffer, bytesRead);
     uint8_t* compressedAudio = compress_audio_to_8bit(reducedAudio, bytesRead);
 
     return compressedAudio;
@@ -412,7 +411,7 @@ int16_t* AudioManager::increaseVolume(int16_t *data, size_t bytes) {
     for (size_t i = 0; i < sampleCount; i++) {
         int32_t s = data[i];
 
-        s *= 2;           // 2× louder
+        s *= VOLUME_INCREASE_FACTOR;
 
         if (s > 32767)
             s = 32767;
