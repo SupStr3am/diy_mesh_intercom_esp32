@@ -1,114 +1,123 @@
 #include <Arduino.h>
-#include <WiFi.h>
-#include <esp_wifi.h>
-#include <esp_now.h>
-#include "Peer.h"
-#include "PeerManager.h"
-#include "MeshNetworkManager.h"
-#include "ESPNOWManager.h"
-#include "AudioManager.h"
 #include "Config.h"
+#include "AudioManager.h"
+#include "MeshManager.h"
 
-PeerManager peerManager;
-MeshNetworkManager network;
-ESPNOWManager espnowManager;
+TaskHandle_t g_audioTaskHandle = nullptr;
+TaskHandle_t g_audioRxTaskHandle = nullptr;
+
+MeshManager meshManager;
 AudioManager audioManager;
 
-unsigned long lastDebugMessage;
-unsigned long lastHealthSent;
-unsigned long loopTime;
-unsigned long count  = 0;
-bool searchingNetworkPhase = true;
-unsigned long lastBroadcastSent;
+unsigned long lastHealthMessageTime = 0;
+unsigned long lastLSAMessageTime = 0;
+unsigned long lastDirectPeerMaintenanceTime = 0;
 
-TaskHandle_t TaskHandle = NULL;
+void audioTxTask(void *parameter)
+{
+    (void)parameter;
 
-void setup() {
-  Serial.begin(115200);
-  while(!Serial) { delay(10); }
-  
-  delay(1500);
-  Serial.println("\n=============================================");
-  Serial.println("            ESP32 DIY Intercom Mesh           ");
-  Serial.println("==============================================");
-  
-  audioManager = AudioManager();
-
-  network.init_network();
-  espnowManager.init_espnow(peerManager, audioManager);
-  audioManager.init();
-
-  
-  lastDebugMessage = millis();
-  lastHealthSent = millis();
-  loopTime = millis();
-  lastBroadcastSent = millis();
-
-  network.add_broadcast_peer();
+    while (true)
+    {
+        audioManager.processTxAudio();
+    }
 }
 
-//==========================================
-// Record and Send Audio Task
-//==========================================
+void audioRxTask(void *parameter)
+{
+    (void)parameter;
 
-void recordAndSendAudio(void * pvParameters) {
-  while (true) {
-    loopTime = millis();
-    size_t audioBytes = 0;
-    uint8_t* audioData = audioManager.recordAudio(audioBytes);
-    espnowManager.send_audio_packet(audioData, audioBytes);
+    TickType_t lastWake = xTaskGetTickCount();
+    const TickType_t frameTicks = pdMS_TO_TICKS(OPUS_FRAME_DURATION_MS);
 
-    vTaskDelay(pdMS_TO_TICKS(10)); // Adjust the delay as needed
-  }
+    while (true)
+    {
+        audioManager.processRxAudio();
+        vTaskDelayUntil(&lastWake, frameTicks);
+    }
+}
+
+void setup() {
+    Serial.begin(115200);
+    delay(1000);
+
+    Serial.println();
+    Serial.println("ESP32 + ES8388 Intercom Mesh");
+
+    meshManager = MeshManager();
+    if (!meshManager.init()) {
+        Serial.println("MeshManager initialization failed.");
+        while (true) {
+            delay(1000);
+        }
+    }
+
+    audioManager = AudioManager(meshManager);
+    if (!audioManager.init()) {
+        Serial.println("AudioManager initialization failed.");
+        while (true) {
+            delay(1000);
+        }
+    }
+
+    // Capture + encode + send runs in a dedicated task.
+    BaseType_t taskCreated = xTaskCreatePinnedToCore(
+        audioTxTask,
+        "audioTxTask",
+        32768,
+        nullptr,
+        1,
+        &g_audioTaskHandle,
+        TX_TASK_CORE
+    );
+
+    if (taskCreated != pdPASS) {
+        Serial.println("Audio task creation failed.");
+
+        while (true) {
+            delay(1000);
+        }
+    }
+
+    // Decode + playback also runs in its own task so loopTask stack
+    // stays small and does not trip stack canary on packet receive.
+    taskCreated = xTaskCreatePinnedToCore(
+        audioRxTask,
+        "audioRxTask",
+        32768,
+        nullptr,
+        1,
+        &g_audioRxTaskHandle,
+        RX_TASK_CORE
+    );
+
+    if (taskCreated != pdPASS) {
+        Serial.println("Audio RX task creation failed.");
+
+        while (true) {
+            delay(1000);
+        }
+    }
+
+    Serial.println("ESP-NOW audio running.\n");
+    lastDirectPeerMaintenanceTime = millis();
+    lastHealthMessageTime = millis();
+    lastLSAMessageTime = millis();
 }
 
 void loop() {
-  loopTime = millis();
-  //==========================================
-  // Start Sequence
-  //==========================================
-
-  if (searchingNetworkPhase) {
-    if (millis() - lastBroadcastSent >= 5000) {
-      if (peerManager.getPeerCount() == 0) {
-          Serial.println("[Network] No peers available, sending broadcast discovery.");
-          ESPNOWManager::send_init(MeshNetworkManager::broadcast_mac);
-      } else {
-          Serial.println("[Network] Peers found, exiting discovery phase.");
-          searchingNetworkPhase = false;
-          // Start the audio recording and sending task
-          xTaskCreatePinnedToCore(
-            recordAndSendAudio, // Function name
-            "Record and Send Audio",         // Text name
-            10000,              // Stack size
-            NULL,               // Parameter
-            1,                  // Priority
-            &TaskHandle,       // Task handle reference
-            1                   // Core ID (0 or 1)
-          );
-      }
-      lastBroadcastSent = millis();}
-  }
-  
-
-  //==========================================
-  // Normal Operation
-  //==========================================
-
-  else {
-    int16_t* mixedAudio = audioManager.getMixedAudio(peerManager);
-    audioManager.playAudio(mixedAudio, AUDIO_BUFFER_SAMPLES * sizeof(int16_t));
-
-    /*
-    if (millis() - lastHealthSent > 1000){
-      espnowManager.send_health_check();
-      lastHealthSent = millis();
+    if (millis() - lastHealthMessageTime >= HEALTH_MESSAGE_INTERVAL_MS) {
+        lastHealthMessageTime = millis();
+        meshManager.sendHealthMessage();
     }
-    */
+    
+    if (millis() - lastLSAMessageTime >= LSA_MESSAGE_INTERVAL_MS) {
+        lastLSAMessageTime = millis();
+        meshManager.sendLSAMessage();
+    }
 
-    delay(10);
-
-    //Serial.printf("[DEBUG] Loop time: %lu ms\n", millis() - loopTime);
-    count++;
-  }
+    if (millis() - lastDirectPeerMaintenanceTime >= DIRECT_PEER_MAINTENANCE_INTERVAL_MS) {
+        lastDirectPeerMaintenanceTime = millis();
+        meshManager.maintainDirectPeers();
+    }
 }

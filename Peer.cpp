@@ -1,74 +1,64 @@
+#include <List.hpp>
+#include "Config.h"
 #include "Peer.h"
+#include <Arduino.h>
+#include <List.hpp>
 
-Peer::Peer(uint8_t *macAddress) {
-    memcpy(mac, macAddress, 6);
-    inReach = true;
+Peer::Peer(mac_addr mac, bool direct) : isDirect(direct), lastDirectMessageTimestamp(0) {
+    memcpy(macAddress, mac.bytes, sizeof(macAddress));
+    directPeers = List<mac_addr>();
 }
 
-uint8_t *Peer::getMac() {
-    return mac;
-}
+bool Peer::popRxMessage(struct_message &out) {
+    bool gotMessage = false;
 
-unsigned long Peer::getLastHealthCheck() {
-    return lastHealthCheck;
-}
+    portENTER_CRITICAL(&rxRingMux);
 
-bool Peer::isInReach() {
-    return inReach;
-}
-
-int16_t *Peer::getAudioBuffer() {
-    return audioBuffer;
-}
-
-void Peer::getfromAudioBuffer(int16_t *data, size_t bytes) {
-    if (data == nullptr || bytes == 0) {
-        return;
+    if (rxTail != rxHead && rxRing[rxTail].full) {
+        out = rxRing[rxTail].msg;
+        rxRing[rxTail].full = false;
+        rxTail = (rxTail + 1) % RX_RING_SLOTS;
+        gotMessage = true;
     }
-    memcpy(data, audioBuffer, bytes);
+
+    portEXIT_CRITICAL(&rxRingMux);
+
+    return gotMessage;
 }
 
-void Peer::addtoAudioBuffer(int16_t *data, size_t bytes) {
-    if (data == nullptr || bytes == 0) {
-        return;
+int Peer::rxQueueCount() {
+    int count;
+
+    portENTER_CRITICAL(&rxRingMux);
+    count = (int)rxHead - (int)rxTail;
+    if (count < 0) {
+        count += RX_RING_SLOTS;
     }
-    memmove(audioBuffer, audioBuffer + bytes / sizeof(int16_t), sizeof(audioBuffer) - bytes);
-    memcpy(audioBuffer + (sizeof(audioBuffer) - bytes) / sizeof(int16_t), data, bytes);
+    portEXIT_CRITICAL(&rxRingMux);
+
+    return count;
 }
 
+bool Peer::pushRxMessage(struct_message &in) {
+    portENTER_CRITICAL(&rxRingMux);
 
-void Peer::updateLastHealthCheck() {
-    lastHealthCheck = millis();
-    inReach = true;
-    Serial.printf("[Peer] Updated last health check for peer: %02X:%02X:%02X:%02X:%02X:%02X at %lu ms\n",
-                  mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], lastHealthCheck);
-}
-
-void Peer::setReachable(bool reachable) {
-    inReach = reachable;
-    Serial.printf("[Peer] Set peer %02X:%02X:%02X:%02X:%02X:%02X reachable: %s\n",
-                  mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
-                  reachable ? "true" : "false");
-}
-
-
-
-uint8_t *Peer::parseMacString(const String &macStr) {
-    uint8_t *mac = new uint8_t[6];
-    unsigned int parsed_mac[6];
-    int parsed_count = sscanf(
-        macStr.c_str(),
-        "%02X:%02X:%02X:%02X:%02X:%02X",
-        &parsed_mac[0], &parsed_mac[1], &parsed_mac[2],
-        &parsed_mac[3], &parsed_mac[4], &parsed_mac[5]
-    );
-    if (parsed_count != 6) {
-        Serial.println("[Peer] Invalid MAC format");
-        delete[] mac;
-        return nullptr;
+    uint8_t nextHead = (rxHead + 1) % RX_RING_SLOTS;
+    if (nextHead == rxTail){
+        portEXIT_CRITICAL(&rxRingMux);
+        return false;
     }
-    for (size_t i = 0; i < 6; ++i) {
-        mac[i] = static_cast<uint8_t>(parsed_mac[i]);
-    }
-    return mac;
+
+    rxRing[rxHead].full = false;
+    memcpy(&rxRing[rxHead].msg, &in, sizeof(struct_message));
+    rxRing[rxHead].full = true;
+    rxHead = nextHead;
+
+    portEXIT_CRITICAL(&rxRingMux);
+    return true;
+}
+
+void Peer::processDirectHealthMessage(health_message &msg) {
+    lastDirectMessageTimestamp = millis();
+    isDirect = true;
+    memcpy(nextHopTo, macAddress, sizeof(nextHopTo));
 }

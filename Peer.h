@@ -1,26 +1,29 @@
 #ifndef PEER_H
 #define PEER_H
 
-#include <Arduino.h>
+#include <List.hpp>
 #include "Config.h"
+#include <Arduino.h>
+#include <List.hpp>
 
 class Peer {
-    private:
-        uint8_t mac[6];
-        unsigned long lastHealthCheck;
-        bool inReach;
-        int16_t audioBuffer[AUDIO_BUFFER_SAMPLES * OUTPUT_AUDIO_BUFFER_SIZE] = {};
     public:
-        Peer(uint8_t *macAddress);
-        uint8_t *getMac();
-        unsigned long getLastHealthCheck();
-        int16_t *getAudioBuffer();
-        void addtoAudioBuffer(int16_t *data, size_t bytes);
-        void getfromAudioBuffer(int16_t *data, size_t bytes);
-        bool isInReach();
-        void updateLastHealthCheck();
-        void setReachable(bool reachable);
-        static uint8_t *parseMacString(const String &macStr);
+        uint8_t macAddress[6];
+        bool isDirect;
+        unsigned long lastDirectMessageTimestamp;
+        List<mac_addr> directPeers;
+        volatile uint8_t rxHead = 0;
+        volatile uint8_t rxTail = 0;
+        RxMessageSlot rxRing[RX_RING_SLOTS] = {};
+        portMUX_TYPE rxRingMux = portMUX_INITIALIZER_UNLOCKED;
+        uint8_t nextHopTo[6]; // MAC address of the next hop to reach this peer.
+        uint8_t lastLSASequence = 0;
+
+        Peer(mac_addr mac, bool direct);
+        bool popRxMessage(struct_message &out);
+        int rxQueueCount();
+        bool pushRxMessage(struct_message &in);
+        void processDirectHealthMessage(health_message &msg);
 };
 
 #endif
