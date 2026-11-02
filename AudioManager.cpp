@@ -10,13 +10,13 @@ int16_t AudioManager::txAudioBuffer[AUDIO_BUFFER_SAMPLES];
 int16_t AudioManager::rxAudioBuffer[AUDIO_BUFFER_SAMPLES];
 int16_t AudioManager::monoInputBuffer[OPUS_FRAME_SAMPLES];
 int16_t AudioManager::monoDecodedBuffer[OPUS_FRAME_SAMPLES];
+int32_t AudioManager::mixBuffer[OPUS_FRAME_SAMPLES];
 uint8_t AudioManager::opusPacket[OPUS_PACKET_CAPACITY];
 
 struct_message AudioManager::txMessage = {};
 struct_message AudioManager::rxWorkMessage = {};
 
 OpusEncoder AudioManager::enc;
-OpusDecoder AudioManager::dec;
 
 AudioManager::AudioManager() : meshManager() {
 }
@@ -355,11 +355,6 @@ bool AudioManager::init() {
     enc.setFrameDuration(OPUS_FRAME_DURATION_MS);
     enc.setComplexity(5);
 
-    if (!dec.begin(opusFormat)) {
-        Serial.println("Opus decoder initialization failed.");
-        return false;
-    }
-
     txMessage.sequence = 0;
     txMessage.ttl = TTL;
 
@@ -393,6 +388,21 @@ void AudioManager::processTxAudio() {
         monoInputBuffer[i] = txAudioBuffer[i * 2];
     }
 
+    if (controls != nullptr) {
+        if (controls->isMicMuted()) {
+            return;
+        }
+
+        // Mic gain in Q8: the default volume is unity gain.
+        const int32_t micGain = (controls->getMicVolume() * 256) / DEFAULT_VOLUME;
+        for (size_t i = 0; i < OPUS_FRAME_SAMPLES; i++){
+            int32_t amplified = (monoInputBuffer[i] * micGain) >> 8;
+            if (amplified > 32767) amplified = 32767;
+            if (amplified < -32768) amplified = -32768;
+            monoInputBuffer[i] = (int16_t)amplified;
+        }
+    }
+
     const size_t packetBytes = enc.encodeFrame(
         monoInputBuffer,
         frameCount,
@@ -419,44 +429,66 @@ void AudioManager::processTxAudio() {
     meshManager.publishMessage(txMessage);
 }
 
-void AudioManager::processRxAudio() { // ToDO: Edit so that it can handle multiple peers and mix their audio together.  
-    for (int i = 0; i < meshManager.getPeers().getSize(); ++i) {
-        Peer* peer = meshManager.getPeers().get(i);
+void AudioManager::processRxAudio() {
+    // Output gain in Q8: the default volume keeps the original x2 amplification.
+    const int32_t outputGain = (controls != nullptr) ? (controls->getOutputVolume() * 512) / DEFAULT_VOLUME : 512;
+    const PCMFormat opusFormat = {SAMPLE_RATE, OPUS_CHANNELS, 16};
+
+    size_t mixedFrames = 0;
+    memset(mixBuffer, 0, sizeof(mixBuffer));
+
+    for (int p = 0; p < meshManager.getPeerCount(); ++p) {
+        Peer* peer = meshManager.getPeerAt(p);
         if (peer == nullptr) {
             continue;
         }
-        
-        static bool playbackStarted = false;
 
-        if (!playbackStarted) {
+        if (!peer->rxPlaying) {
             if (peer->rxQueueCount() < RX_JITTER_WARMUP_PACKETS) {
-                return;
+                continue;
             }
-
-            playbackStarted = true;
+            peer->rxPlaying = true;
         }
 
         size_t decodedFrames = 0;
-        bool usedPacket = false;
 
         if (peer->popRxMessage(rxWorkMessage)) {
-            const struct_message *msg = &rxWorkMessage;
-            const size_t packetBytes = msg->payload[0];
+            const size_t packetBytes = rxWorkMessage.packetBytes;
 
-            if (packetBytes > 0 && packetBytes <= 200) {
-                decodedFrames = dec.decodePacket(
-                    &msg->payload[1],
+            if (packetBytes > 0 && packetBytes <= sizeof(rxWorkMessage.payload)) {
+                // Every talker needs its own decoder, they are stateful.
+                if (peer->decoder == nullptr) {
+                    peer->decoder = new OpusDecoder();
+                    if (!peer->decoder->begin(opusFormat)) {
+                        Serial.println("Opus decoder initialization failed.");
+                        delete peer->decoder;
+                        peer->decoder = nullptr;
+                        continue;
+                    }
+                }
+
+                decodedFrames = peer->decoder->decodePacket(
+                    rxWorkMessage.payload,
                     packetBytes,
                     monoDecodedBuffer,
                     OPUS_FRAME_SAMPLES
                 );
-                usedPacket = true;
+                if (decodedFrames > 0) {
+                    peer->plcFramesLeft = RX_PLC_MAX_FRAMES;
+                }
             }
         }
 
-        if (!usedPacket || decodedFrames == 0 || decodedFrames > OPUS_FRAME_SAMPLES) {
+        if (decodedFrames == 0 || decodedFrames > OPUS_FRAME_SAMPLES) {
+            if (peer->decoder == nullptr || peer->plcFramesLeft == 0) {
+                // Talker stopped, wait for a new jitter warm-up.
+                peer->rxPlaying = false;
+                continue;
+            }
+
             // Packet loss / jitter concealment: synthesize one Opus frame.
-            decodedFrames = dec.decodePacket(
+            peer->plcFramesLeft--;
+            decodedFrames = peer->decoder->decodePacket(
                 nullptr,
                 0,
                 monoDecodedBuffer,
@@ -465,31 +497,42 @@ void AudioManager::processRxAudio() { // ToDO: Edit so that it can handle multip
         }
 
         if (decodedFrames == 0 || decodedFrames > OPUS_FRAME_SAMPLES) {
-            return;
+            continue;
         }
 
         for (size_t i = 0; i < decodedFrames; i++) {
-            int32_t amplified = (int32_t)monoDecodedBuffer[i] * 2;
-            if (amplified > 32767) amplified = 32767;
-            if (amplified < -32768) amplified = -32768;
-
-            rxAudioBuffer[i * 2] = (int16_t)amplified;
-            rxAudioBuffer[i * 2 + 1] = (int16_t)amplified;
+            mixBuffer[i] += monoDecodedBuffer[i];
         }
-
-        size_t bytesToWrite = decodedFrames * I2S_CHANNELS * sizeof(int16_t);
-        size_t bytesWritten = 0;
-
-        esp_err_t writeResult = i2s_write(
-            I2S_PORT,
-            rxAudioBuffer,
-            bytesToWrite,
-            &bytesWritten,
-            portMAX_DELAY
-        );
-
-        if (writeResult != ESP_OK) {
-            Serial.printf("I2S write error: %d\n", writeResult);
+        if (decodedFrames > mixedFrames) {
+            mixedFrames = decodedFrames;
         }
+    }
+
+    if (mixedFrames == 0) {
+        return;
+    }
+
+    for (size_t i = 0; i < mixedFrames; i++) {
+        int32_t amplified = (mixBuffer[i] * outputGain) >> 8;
+        if (amplified > 32767) amplified = 32767;
+        if (amplified < -32768) amplified = -32768;
+
+        rxAudioBuffer[i * 2] = (int16_t)amplified;
+        rxAudioBuffer[i * 2 + 1] = (int16_t)amplified;
+    }
+
+    size_t bytesToWrite = mixedFrames * I2S_CHANNELS * sizeof(int16_t);
+    size_t bytesWritten = 0;
+
+    esp_err_t writeResult = i2s_write(
+        I2S_PORT,
+        rxAudioBuffer,
+        bytesToWrite,
+        &bytesWritten,
+        portMAX_DELAY
+    );
+
+    if (writeResult != ESP_OK) {
+        Serial.printf("I2S write error: %d\n", writeResult);
     }
 }

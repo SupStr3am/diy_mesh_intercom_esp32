@@ -16,11 +16,12 @@ class MeshManager {
     public:
         MeshManager();
         bool init();
-        Peer* addPeer(Peer* peer);
+        Peer* addPeer(mac_addr mac, bool direct);
         void removePeer(Peer* peer);
         Peer* getPeer(mac_addr mac);
-        List<mac_addr> getDirectPeers();
-        List<Peer*> getPeers();
+        int getDirectPeerMacs(mac_addr* out, int maxCount);
+        int getPeerCount();
+        Peer* getPeerAt(int index);
         void compileShortestNextHopPaths();
         void publishMessage(struct_message &msg);
         void forwardMessage(struct_message &msg);
