@@ -11,6 +11,7 @@
 List<Peer*> MeshManager::peers;
 MeshManager* MeshManager::instance = nullptr;
 
+mac_addr DEVICE_MAC;
 health_message MeshManager::healthMessage;
 lsa_message MeshManager::lsaMessage;
 
@@ -23,8 +24,13 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
     if (len == (int)sizeof(health_message)){
         mac_addr srcMac;
         memcpy(srcMac.bytes, info->src_addr, sizeof(srcMac.bytes));
-        Peer* peer = instance->addPeer(new Peer(srcMac, true));
-        peer->processDirectHealthMessage(*(health_message*)data);
+        Peer* peer = instance->addPeer(srcMac, true);
+        if (peer == nullptr) {
+            return;
+        }
+        if (peer->processDirectHealthMessage(*(health_message*)data)) {
+            instance->compileShortestNextHopPaths();
+        }
         return;
     }
 
@@ -33,32 +39,28 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
         lsa_message* lsaMsg = (lsa_message*)data;
         mac_addr sourceMac;
         memcpy(sourceMac.bytes, lsaMsg->source_mac, sizeof(sourceMac.bytes));
-        Peer* peer = instance->addPeer(new Peer(sourceMac, false));
+        if (memcmp(sourceMac.bytes, DEVICE_MAC.bytes, sizeof(sourceMac.bytes)) == 0) {
+            return; // Our own LSA came back around.
+        }
 
-        if (peer->lastLSASequence >= lsaMsg->sequence) {
+        Peer* peer = instance->addPeer(sourceMac, false);
+        if (peer == nullptr) {
+            return;
+        }
+
+        // Sequence numbers wrap around, compare them as signed distance.
+        if ((int8_t)(lsaMsg->sequence - peer->lastLSASequence) <= 0) {
             return;
         }
         peer->lastLSASequence = lsaMsg->sequence;
 
-        List<mac_addr> receivedDirectPeers;
-        for (int i = 0; i < lsaMsg->direct_peers.getSize(); ++i) {
-            receivedDirectPeers.add(lsaMsg->direct_peers.get(i));
-        }
-
-        bool changed = (peer->directPeers.getSize() != receivedDirectPeers.getSize());
-        if (!changed) {
-            for (int i = 0; i < receivedDirectPeers.getSize(); ++i) {
-                mac_addr existing = peer->directPeers.get(i);
-                mac_addr incoming = receivedDirectPeers.get(i);
-                if (memcmp(existing.bytes, incoming.bytes, sizeof(existing.bytes)) != 0) {
-                    changed = true;
-                    break;
-                }
-            }
-        }
+        const int receivedCount = (lsaMsg->peer_count < MAX_LSA_PEERS) ? lsaMsg->peer_count : MAX_LSA_PEERS;
+        bool changed = (peer->directPeerCount != receivedCount) ||
+            (memcmp(peer->directPeers, lsaMsg->direct_peers, receivedCount * sizeof(mac_addr)) != 0);
 
         if (changed) {
-            peer->directPeers = receivedDirectPeers;
+            memcpy(peer->directPeers, lsaMsg->direct_peers, receivedCount * sizeof(mac_addr));
+            peer->directPeerCount = receivedCount;
             instance->compileShortestNextHopPaths();
         }
 
@@ -72,38 +74,29 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
     mac_addr destMac;
     memcpy(destMac.bytes, msg->destination_mac, sizeof(destMac.bytes));
     if (memcmp(destMac.bytes, DEVICE_MAC.bytes, sizeof(destMac.bytes)) != 0) {
-        instance->forwardMessage(*msg);
+        struct_message forwarded;
+        memcpy(&forwarded, data, sizeof(struct_message));
+        instance->forwardMessage(forwarded);
         return;
     }
 
-    Peer* peer = instance->getPeer(destMac);
+    mac_addr sourceMac;
+    memcpy(sourceMac.bytes, msg->source_mac, sizeof(sourceMac.bytes));
+    Peer* peer = instance->getPeer(sourceMac);
     if (peer == nullptr) {
         return;
     }
 
-    portENTER_CRITICAL(&peer->rxRingMux);
-
-    uint8_t nextHead = (peer->rxHead + 1) % RX_RING_SLOTS;
-    if (nextHead == peer->rxTail) {
-        portEXIT_CRITICAL(&peer->rxRingMux);
-        return;
-    }
-
-    peer->rxRing[peer->rxHead].full = false;
-    memcpy(&peer->rxRing[peer->rxHead].msg, data, sizeof(struct_message));
-    peer->rxRing[peer->rxHead].full = true;
-    peer->rxHead = nextHead;
-
-    portEXIT_CRITICAL(&peer->rxRingMux);
+    peer->pushRxMessage(*msg);
 }
 
 
 MeshManager::MeshManager() {
-    peers = List<Peer*>();
     instance = this;
 }
 
 bool MeshManager::init() {
+    instance = this;
     WiFi.mode(WIFI_STA);
 
     esp_wifi_get_mac(WIFI_IF_STA, DEVICE_MAC.bytes);
@@ -132,20 +125,14 @@ bool MeshManager::init() {
     return true;
 }
 
-Peer* MeshManager::addPeer(Peer* peer) {
-    if (peer == nullptr) {
-        return nullptr;
-    }
-
-    for (int i = 0; i < peers.getSize(); ++i) {
-        Peer* existingPeer = peers.get(i);
-        if (memcmp(existingPeer->macAddress, peer->macAddress, sizeof(mac_addr)) == 0) {
-            return existingPeer;
-        }
+Peer* MeshManager::addPeer(mac_addr mac, bool direct) {
+    Peer* existingPeer = getPeer(mac);
+    if (existingPeer != nullptr) {
+        return existingPeer;
     }
 
     esp_now_peer_info_t peerInfo = {};
-    memcpy(peerInfo.peer_addr, peer->macAddress, sizeof(mac_addr));
+    memcpy(peerInfo.peer_addr, mac.bytes, sizeof(mac_addr));
     peerInfo.channel = 0;
     peerInfo.encrypt = false;
 
@@ -154,6 +141,7 @@ Peer* MeshManager::addPeer(Peer* peer) {
         return nullptr;
     }
 
+    Peer* peer = new Peer(mac, direct);
     peers.add(peer);
     return peer;
 }
@@ -183,19 +171,28 @@ Peer* MeshManager::getPeer(mac_addr mac) {
     return nullptr;
 }
 
-List<mac_addr> MeshManager::getDirectPeers() {
-    List<mac_addr> directPeers;
-    for (int i = 0; i < peers.getSize(); ++i) {
+// Copies the MACs of all directly connected peers into out and returns how many were written.
+int MeshManager::getDirectPeerMacs(mac_addr* out, int maxCount) {
+    int count = 0;
+    for (int i = 0; i < peers.getSize() && count < maxCount; ++i) {
         Peer* peer = peers.get(i);
         if (peer->isDirect) {
-            directPeers.add(*(mac_addr*)(peer->macAddress));
+            memcpy(out[count].bytes, peer->macAddress, sizeof(mac_addr));
+            count++;
         }
     }
-    return directPeers;
+    return count;
 }
 
-List<Peer*> MeshManager::getPeers() {
-    return peers;
+int MeshManager::getPeerCount() {
+    return peers.getSize();
+}
+
+Peer* MeshManager::getPeerAt(int index) {
+    if (index < 0 || index >= peers.getSize()) {
+        return nullptr;
+    }
+    return peers.get(index);
 }
 
 void MeshManager::compileShortestNextHopPaths() {
@@ -248,8 +245,8 @@ void MeshManager::compileShortestNextHopPaths() {
             continue;
         }
 
-        for (int i = 0; i < current->directPeers.getSize(); ++i) {
-            mac_addr neighborMac = current->directPeers.get(i);
+        for (int i = 0; i < current->directPeerCount; ++i) {
+            mac_addr neighborMac = current->directPeers[i];
             Peer* neighbor = getPeer(neighborMac);
             if (neighbor == nullptr) {
                 continue;
@@ -269,7 +266,8 @@ void MeshManager::compileShortestNextHopPaths() {
 
             visited[neighborIndex] = true;
             distances[neighborIndex] = distances[currentIndex] + 1;
-            previousHop[neighborIndex] = current;
+            // Remember the first hop on the path, not just the previous node.
+            previousHop[neighborIndex] = current->isDirect ? current : previousHop[currentIndex];
             queue.add(neighbor);
         }
     }
@@ -355,7 +353,8 @@ void MeshManager::sendHealthMessage() {
 
 void MeshManager::sendLSAMessage() {
     lsaMessage.sequence++;
-    lsaMessage.direct_peers = getDirectPeers();
+    memset(lsaMessage.direct_peers, 0, sizeof(lsaMessage.direct_peers));
+    lsaMessage.peer_count = (uint8_t)getDirectPeerMacs(lsaMessage.direct_peers, MAX_LSA_PEERS);
     esp_now_send(BROADCAST_MAC, (uint8_t*)&lsaMessage, sizeof(lsa_message));
 }
 

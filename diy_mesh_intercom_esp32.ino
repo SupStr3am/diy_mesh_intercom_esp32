@@ -2,12 +2,14 @@
 #include "Config.h"
 #include "AudioManager.h"
 #include "MeshManager.h"
+#include "HardwareControls.h"
 
 TaskHandle_t g_audioTaskHandle = nullptr;
 TaskHandle_t g_audioRxTaskHandle = nullptr;
 
 MeshManager meshManager;
 AudioManager audioManager;
+HardwareControls hardwareControls;
 
 unsigned long lastHealthMessageTime = 0;
 unsigned long lastLSAMessageTime = 0;
@@ -53,6 +55,7 @@ void setup() {
     }
 
     audioManager = AudioManager(meshManager);
+    audioManager.setHardwareControls(&hardwareControls);
     if (!audioManager.init()) {
         Serial.println("AudioManager initialization failed.");
         while (true) {
@@ -99,6 +102,8 @@ void setup() {
         }
     }
 
+    hardwareControls.init();
+
     Serial.println("ESP-NOW audio running.\n");
     lastDirectPeerMaintenanceTime = millis();
     lastHealthMessageTime = millis();
@@ -106,6 +111,8 @@ void setup() {
 }
 
 void loop() {
+    hardwareControls.update();
+
     if (millis() - lastHealthMessageTime >= HEALTH_MESSAGE_INTERVAL_MS) {
         lastHealthMessageTime = millis();
         meshManager.sendHealthMessage();

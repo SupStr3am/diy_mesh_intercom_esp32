@@ -1,0 +1,21 @@
+﻿{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Intercom simulator - 4 devices",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}\\simulator\\intercom_simulator.py",
+      "args": ["--devices", "4"],
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Intercom simulator - 3 devices",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}\\simulator\\intercom_simulator.py",
+      "args": ["--devices", "3"],
+      "console": "integratedTerminal"
+    }
+  ]
+}

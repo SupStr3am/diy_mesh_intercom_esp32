@@ -2,6 +2,7 @@
 #define PEER_H
 
 #include <List.hpp>
+#include <PCMFlowOpus.h>
 #include "Config.h"
 #include <Arduino.h>
 #include <List.hpp>
@@ -11,7 +12,8 @@ class Peer {
         uint8_t macAddress[6];
         bool isDirect;
         unsigned long lastDirectMessageTimestamp;
-        List<mac_addr> directPeers;
+        mac_addr directPeers[MAX_LSA_PEERS];
+        uint8_t directPeerCount = 0;
         volatile uint8_t rxHead = 0;
         volatile uint8_t rxTail = 0;
         RxMessageSlot rxRing[RX_RING_SLOTS] = {};
@@ -19,11 +21,17 @@ class Peer {
         uint8_t nextHopTo[6]; // MAC address of the next hop to reach this peer.
         uint8_t lastLSASequence = 0;
 
+        // Audio playback state, only touched by the audio RX task.
+        OpusDecoder* decoder = nullptr; // Created on the first received audio packet.
+        bool rxPlaying = false;
+        uint8_t plcFramesLeft = 0;
+
         Peer(mac_addr mac, bool direct);
         bool popRxMessage(struct_message &out);
         int rxQueueCount();
         bool pushRxMessage(struct_message &in);
-        void processDirectHealthMessage(health_message &msg);
+        // Returns true if the peer just became directly reachable.
+        bool processDirectHealthMessage(health_message &msg);
 };
 
 #endif

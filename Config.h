@@ -19,6 +19,34 @@ static constexpr int PIN_I2S_OUT = 33;
 static constexpr int PIN_I2S_IN = 26;
 
 // ============================================================
+// HARDWARE CONTROLS CONFIGURATION (rotary encoder, mute button, LEDs, battery)
+// ============================================================
+
+static constexpr int PIN_ENCODER_CLK = 34;
+static constexpr int PIN_ENCODER_DT = 35;
+static constexpr int PIN_ENCODER_SW = 32;
+static constexpr int PIN_MUTE_BUTTON = 13;
+static constexpr int PIN_LED_1 = 12;
+static constexpr int PIN_LED_2 = 14;
+static constexpr int PIN_LED_3 = 27;
+static constexpr int PIN_BATTERY_ADC = 2;
+
+static constexpr int MIN_VOLUME = 1;
+static constexpr int MAX_VOLUME = 50;
+static constexpr int DEFAULT_VOLUME = 25;
+
+static constexpr int MAX_LED_BRIGHTNESS = 16;
+static constexpr unsigned long LED_TIMEOUT_MS = 4000;
+static constexpr unsigned long BUTTON_DEBOUNCE_MS = 5;
+
+static constexpr int BATTERY_SHOW_CYCLES = 4;
+static constexpr unsigned long BATTERY_ANIMATION_STEP_MS = 100;
+static constexpr float BATTERY_DIVIDER_R1_OHMS = 27000.0f;
+static constexpr float BATTERY_DIVIDER_R2_OHMS = 10000.0f;
+static constexpr float BATTERY_MAX_VOLTAGE = 4.15f;
+static constexpr float BATTERY_MIN_VOLTAGE = 3.40f;
+
+// ============================================================
 // AUDIO CONFIGURATION
 // ============================================================
 
@@ -38,6 +66,7 @@ static constexpr uint8_t RX_TASK_CORE = 0;
 
 static constexpr int RX_JITTER_WARMUP_PACKETS = 2;
 static constexpr int RX_RING_SLOTS = 12;
+static constexpr uint8_t RX_PLC_MAX_FRAMES = 3; // Concealment frames generated after the last packet of a talker.
 
 // ============================================================
 // ESPNOW / MESH CONFIGURATION
@@ -49,7 +78,8 @@ typedef struct {
 
 static constexpr uint8_t BROADCAST_MAC[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 static constexpr uint8_t TTL = 5;
-static mac_addr DEVICE_MAC; // This will be set to the device's actual MAC address at runtime.
+extern mac_addr DEVICE_MAC; // Set to the device's actual MAC address at runtime (defined in MeshManager.cpp).
+static constexpr int MAX_LSA_PEERS = 8; // Max direct peers advertised per LSA message.
 static constexpr unsigned long DIRECT_PEER_TIMEOUT_MS = 2000;
 static constexpr unsigned long HEALTH_MESSAGE_INTERVAL_MS = 500;
 static constexpr unsigned long LSA_MESSAGE_INTERVAL_MS = 5000;
@@ -72,12 +102,20 @@ struct RxMessageSlot {
 typedef struct {
     uint8_t source_mac[6];
     uint8_t sequence;
-    List<mac_addr> direct_peers;
+    uint8_t peer_count;
+    mac_addr direct_peers[MAX_LSA_PEERS];
 } lsa_message;
 
 typedef struct {
     uint8_t source_mac[6];
     uint8_t sequence;
 } health_message;
+
+// The receive callback tells message types apart by their length.
+static_assert(sizeof(struct_message) != sizeof(lsa_message) &&
+              sizeof(struct_message) != sizeof(health_message) &&
+              sizeof(lsa_message) != sizeof(health_message),
+              "ESP-NOW message types must have distinct sizes");
+static_assert(sizeof(struct_message) <= 250, "ESP-NOW payload limit is 250 bytes");
 
 #endif

@@ -6,7 +6,8 @@
 
 Peer::Peer(mac_addr mac, bool direct) : isDirect(direct), lastDirectMessageTimestamp(0) {
     memcpy(macAddress, mac.bytes, sizeof(macAddress));
-    directPeers = List<mac_addr>();
+    memset(nextHopTo, 0, sizeof(nextHopTo));
+    memset(directPeers, 0, sizeof(directPeers));
 }
 
 bool Peer::popRxMessage(struct_message &out) {
@@ -57,8 +58,10 @@ bool Peer::pushRxMessage(struct_message &in) {
     return true;
 }
 
-void Peer::processDirectHealthMessage(health_message &msg) {
+bool Peer::processDirectHealthMessage(health_message &msg) {
+    const bool becameDirect = !isDirect;
     lastDirectMessageTimestamp = millis();
     isDirect = true;
     memcpy(nextHopTo, macAddress, sizeof(nextHopTo));
+    return becameDirect;
 }
