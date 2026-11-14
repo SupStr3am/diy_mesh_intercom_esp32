@@ -1,6 +1,8 @@
 #include "HardwareControls.h"
 #include "Config.h"
 #include <Arduino.h>
+#include "driver/adc.h"
+#include "esp_adc_cal.h"
 
 // Index: (lastState << 2) | state with state = (CLK << 1) | DT
 static const int8_t ENCODER_LOOKUP[] = {
@@ -11,8 +13,11 @@ static const int8_t ENCODER_LOOKUP[] = {
 };
 
 static constexpr float BATTERY_DIVIDER_RATIO = (BATTERY_DIVIDER_R1_OHMS + BATTERY_DIVIDER_R2_OHMS) / BATTERY_DIVIDER_R2_OHMS;
+static_assert(PIN_BATTERY_ADC == 2, "Battery ADC channel must match GPIO2");
+static_assert(MIN_VOLUME >= 0 && MAX_VOLUME <= 255, "Volume settings must fit in one byte");
 
 void HardwareControls::init() {
+    loadVolumes();
     pinMode(PIN_LED_1, OUTPUT);
     pinMode(PIN_LED_2, OUTPUT);
     pinMode(PIN_LED_3, OUTPUT);
@@ -25,12 +30,63 @@ void HardwareControls::init() {
     lastEncoderState = (digitalRead(PIN_ENCODER_CLK) << 1) | digitalRead(PIN_ENCODER_DT);
     lastEncoderButton = digitalRead(PIN_ENCODER_SW);
 
-    // Mute button connects the pin to GND when pressed.
+    // The muted switch position reads HIGH.
     pinMode(PIN_MUTE_BUTTON, INPUT_PULLUP);
     lastMuteButton = digitalRead(PIN_MUTE_BUTTON);
+    micMuted = (lastMuteButton == HIGH);
 
     pinMode(PIN_BATTERY_ADC, INPUT);
-    showBattery();
+    cachedBatteryPercentage = getBatteryPercentage();
+    if (cachedBatteryPercentage >= 0) batteryReadingTime = millis();
+    enterMode(DisplayMode::Battery);
+}
+
+void HardwareControls::showBattery() {
+    const int percentage = getBatteryPercentage();
+    if (percentage >= 0) {
+        cachedBatteryPercentage = percentage;
+        batteryReadingTime = millis();
+    } else if (cachedBatteryPercentage >= 0) {
+        Serial.println("Using last successful battery reading");
+    }
+    enterMode(DisplayMode::Battery);
+}
+
+void HardwareControls::enterMode(DisplayMode mode) {
+    displayMode = mode;
+    accumulator = 0;
+
+    switch (mode) {
+        case DisplayMode::OutputVolume:
+            showVolumeOnLeds(outVolume, false);
+            displayDeadline = millis() + VOLUME_VIEW_MS;
+            Serial.println("Output Volume mode");
+            break;
+        case DisplayMode::MicVolume:
+            showVolumeOnLeds(micVolume, true);
+            displayDeadline = millis() + VOLUME_VIEW_MS;
+            Serial.println("Mic Volume mode");
+            break;
+        case DisplayMode::Battery: {
+            // LED3 lights from 25%, LED2 from 50%, LED1 from 75%.
+            const int percentage = cachedBatteryPercentage;
+            if (percentage < 0) {
+                setLeds(0, 0, 0);
+                displayDeadline = millis() + BATTERY_SHOW_MS;
+                Serial.println("Battery reading unavailable");
+                break;
+            }
+            setLeds(percentage >= 75 ? MAX_LED_BRIGHTNESS : 0,
+                    percentage >= 50 ? MAX_LED_BRIGHTNESS : 0,
+                    percentage >= 25 ? MAX_LED_BRIGHTNESS : 0);
+            displayDeadline = millis() + BATTERY_SHOW_MS;
+            Serial.printf("Battery: %d%%\n", percentage);
+            break;
+        }
+        case DisplayMode::Idle:
+            setLeds(0, 0, 0);
+            break;
+    }
 }
 
 void HardwareControls::update() {
@@ -49,11 +105,18 @@ void HardwareControls::updateEncoder() {
     accumulator += ENCODER_LOOKUP[(lastEncoderState << 2) | state];
     lastEncoderState = state;
 
+    // Turning only changes a volume while its mode is active.
+    if (displayMode != DisplayMode::OutputVolume && displayMode != DisplayMode::MicVolume) {
+        accumulator = 0;
+        return;
+    }
+
     if (accumulator < 4 && accumulator > -4) {
         return;
     }
 
-    int volume = isOutputVolumeMode ? outVolume : micVolume;
+    const bool isOutput = displayMode == DisplayMode::OutputVolume;
+    int volume = isOutput ? outVolume : micVolume;
     volume += (accumulator >= 4) ? 1 : -1;
     accumulator = 0;
 
@@ -63,14 +126,19 @@ void HardwareControls::updateEncoder() {
         volume = MIN_VOLUME;
     }
 
-    if (isOutputVolumeMode) {
+    const int previousVolume = isOutput ? outVolume : micVolume;
+    if (isOutput) {
         outVolume = volume;
         Serial.printf("Out Volume: %d\n", volume);
     } else {
         micVolume = volume;
         Serial.printf("Mic Volume: %d\n", volume);
     }
-    showVolumeOnLeds(volume);
+    if (volume != previousVolume) {
+        saveVolumes();
+    }
+    showVolumeOnLeds(volume, !isOutput);
+    displayDeadline = millis() + VOLUME_ACTIVE_MS;
 }
 
 void HardwareControls::updateEncoderButton() {
@@ -95,14 +163,62 @@ void HardwareControls::updateEncoderButton() {
     lastEncoderButton = button;
 
     if (button == LOW) {
-        isOutputVolumeMode = !isOutputVolumeMode;
-        if (isOutputVolumeMode) {
-            showVolumeOnLeds(outVolume);
-            Serial.println("Switched to mode Output Volume Change!");
-        } else {
-            showVolumeOnLeds(micVolume);
-            Serial.println("Switched to mode Mic Volume Change!");
+        const unsigned long now = millis();
+        if (now - lastPressTime > MULTI_PRESS_WINDOW_MS) {
+            pressCount = 0;
         }
+        lastPressTime = now;
+        if (pressCount < 5) {
+            pressCount++;
+        }
+
+        // Each press acts immediately; presses beyond 4 are ignored.
+        if (pressCount == 1) {
+            enterMode(DisplayMode::OutputVolume);
+        } else if (pressCount == 2) {
+            enterMode(DisplayMode::MicVolume);
+        } else if (pressCount == 3) {
+            showBattery();
+        } else if (pressCount == 4) {
+            webToggleRequested = true;
+        }
+    }
+}
+
+void HardwareControls::loadVolumes() {
+    preferencesOpen = preferences.begin("intercom", false);
+    if (!preferencesOpen) {
+        Serial.println("Volume storage initialization failed; using defaults");
+        return;
+    }
+    if (!preferences.isKey("volumes")) {
+        return;
+    }
+    const uint32_t stored = preferences.getUInt("volumes", UINT32_MAX);
+    const int output = stored & 0xff;
+    const int mic = (stored >> 8) & 0xff;
+    if ((stored >> 16) != 0 || output < MIN_VOLUME || output > MAX_VOLUME ||
+        mic < MIN_VOLUME || mic > MAX_VOLUME) {
+        Serial.println("Invalid saved volume settings; using defaults");
+        return;
+    }
+    outVolume = output;
+    micVolume = mic;
+    Serial.printf("Restored volumes: output %d, mic %d\n", output, mic);
+}
+
+void HardwareControls::saveVolumes() {
+    if (!preferencesOpen) {
+        preferencesOpen = preferences.begin("intercom", false);
+        if (!preferencesOpen) {
+            Serial.println("Volume storage initialization failed; settings not saved");
+            return;
+        }
+    }
+    const uint32_t stored = static_cast<uint32_t>(outVolume) |
+                            (static_cast<uint32_t>(micVolume) << 8);
+    if (preferences.putUInt("volumes", stored) != sizeof(stored)) {
+        Serial.println("Failed to save volume settings");
     }
 }
 
@@ -126,100 +242,104 @@ void HardwareControls::updateMuteButton() {
     muteButtonChanging = false;
     lastMuteButton = button;
 
-    // Each press toggles the microphone mute state.
-    if (button == LOW) {
-        micMuted = !micMuted;
-        Serial.println(micMuted ? "Mic muted!" : "Mic unmuted!");
-    }
+    micMuted = (button == HIGH);
+    Serial.println(micMuted ? "Mic muted!" : "Mic unmuted!");
 }
 
 void HardwareControls::updateLeds() {
-    const unsigned long now = millis();
-
-    if (batteryAnimationActive) {
-        if (now - batteryLastStep < BATTERY_ANIMATION_STEP_MS) {
-            return;
-        }
-        batteryLastStep = now;
-
-        setLeds(batteryBrightness * batteryLed[0], batteryBrightness * batteryLed[1], batteryBrightness * batteryLed[2]);
-        batteryBrightness += batteryFadeAmount;
-
-        if (batteryBrightness == MAX_LED_BRIGHTNESS) {
-            batteryFadeAmount = -1;
-        } else if (batteryBrightness < 0) {
-            batteryFadeAmount = 1;
-            batteryBrightness = 0;
-            batteryCompletedCycles++;
-            if (batteryCompletedCycles >= BATTERY_SHOW_CYCLES) {
-                batteryAnimationActive = false;
-                ledsTurnOff();
-            }
-        }
-        return;
+    if (displayMode != DisplayMode::Idle && (long)(millis() - displayDeadline) >= 0) {
+        enterMode(DisplayMode::Idle);
     }
-
-    if (!ledsOff && now - lastLedChange > LED_TIMEOUT_MS) {
-        ledsTurnOff();
+    if (flashing && millis() - flashStepTime >= 120) {
+        flashStepTime = millis();
+        ++flashPhase;
+        if (flashPhase >= 8) {
+            flashing = false;
+            writeLeds(ledLevels[0], ledLevels[1], ledLevels[2]);
+        } else {
+            const int brightness = flashPhase % 2 == 0 ? MAX_LED_BRIGHTNESS : 0;
+            writeLeds(brightness, brightness, brightness);
+        }
     }
 }
 
 void HardwareControls::setLeds(int led1, int led2, int led3) {
+    ledLevels[0] = led1;
+    ledLevels[1] = led2;
+    ledLevels[2] = led3;
+    if (!flashing) writeLeds(led1, led2, led3);
+}
+
+void HardwareControls::writeLeds(int led1, int led2, int led3) {
     analogWrite(PIN_LED_1, led1);
     analogWrite(PIN_LED_2, led2);
     analogWrite(PIN_LED_3, led3);
-
-    lastLedChange = millis();
-    ledsOff = false;
 }
 
-void HardwareControls::ledsTurnOff() {
-    setLeds(0, 0, 0);
-    ledsOff = true;
+bool HardwareControls::takeWebToggleRequest() {
+    const bool requested = webToggleRequested;
+    webToggleRequested = false;
+    return requested;
 }
 
-void HardwareControls::showVolumeOnLeds(int volume) {
-    // Volume input cancels a running battery animation.
-    batteryAnimationActive = false;
+void HardwareControls::flashWebEnabled() {
+    flashing = true;
+    flashStepTime = millis();
+    flashPhase = 0;
+    writeLeds(MAX_LED_BRIGHTNESS, MAX_LED_BRIGHTNESS, MAX_LED_BRIGHTNESS);
+}
 
+// The mic bar is mirrored (fills from LED3 towards LED1) to tell it apart from the output bar.
+void HardwareControls::showVolumeOnLeds(int volume, bool mirrored) {
     const int maxLedValue = MAX_LED_BRIGHTNESS * 3;
     int ledValue = maxLedValue * ((volume / (MAX_VOLUME - (float)MIN_VOLUME)) - 0.02f);
     if (ledValue < 0) {
         ledValue = 0;
     }
 
-    const int led3 = ledValue - MAX_LED_BRIGHTNESS * 2;
-    if (led3 >= 0) {
-        setLeds(MAX_LED_BRIGHTNESS, MAX_LED_BRIGHTNESS, led3);
-        return;
+    int led1, led2, led3;
+    const int top = ledValue - MAX_LED_BRIGHTNESS * 2;
+    const int middle = ledValue - MAX_LED_BRIGHTNESS;
+    if (top >= 0) {
+        led1 = MAX_LED_BRIGHTNESS; led2 = MAX_LED_BRIGHTNESS; led3 = top;
+    } else if (middle >= 0) {
+        led1 = MAX_LED_BRIGHTNESS; led2 = middle; led3 = 0;
+    } else {
+        led1 = ledValue; led2 = 0; led3 = 0;
     }
 
-    const int led2 = ledValue - MAX_LED_BRIGHTNESS;
-    if (led2 >= 0) {
-        setLeds(MAX_LED_BRIGHTNESS, led2, 0);
+    if (mirrored) {
+        setLeds(led3, led2, led1);
     } else {
-        setLeds(ledValue, 0, 0);
+        setLeds(led1, led2, led3);
     }
 }
 
 int HardwareControls::getBatteryPercentage() {
-    const float pinVoltage = analogReadMilliVolts(PIN_BATTERY_ADC) / 1000.0f;
+    static bool initialized = false;
+    static esp_adc_cal_characteristics_t characteristics;
+    if (!initialized) {
+        const esp_err_t err = adc2_config_channel_atten(ADC2_CHANNEL_2, ADC_ATTEN_DB_11);
+        if (err != ESP_OK) {
+            Serial.printf("Battery ADC configuration failed: %d\n", (int)err);
+            return -1;
+        }
+        const esp_adc_cal_value_t calibration = esp_adc_cal_characterize(
+            ADC_UNIT_2, ADC_ATTEN_DB_11, ADC_WIDTH_BIT_12, 1100, &characteristics);
+        if (calibration == ESP_ADC_CAL_VAL_DEFAULT_VREF) {
+            Serial.println("Battery ADC: using default 1100 mV reference");
+        }
+        initialized = true;
+    }
+
+    int raw = 0;
+    const esp_err_t err = adc2_get_raw(ADC2_CHANNEL_2, ADC_WIDTH_BIT_12, &raw);
+    if (err != ESP_OK) {
+        Serial.printf("Battery ADC read failed: %d (ADC2 may be in use by Wi-Fi)\n", (int)err);
+        return -1;
+    }
+    const float pinVoltage = esp_adc_cal_raw_to_voltage((uint32_t)raw, &characteristics) / 1000.0f;
     const float batteryVoltage = pinVoltage * BATTERY_DIVIDER_RATIO;
     const float percentage = ((batteryVoltage - BATTERY_MIN_VOLTAGE) / (BATTERY_MAX_VOLTAGE - BATTERY_MIN_VOLTAGE)) * 100.0f;
     return (int)constrain(percentage, 0.0f, 100.0f);
-}
-
-// Starts a non-blocking fade animation: LED3 lights from 25%, LED2 from 50%, LED1 from 75%.
-void HardwareControls::showBattery() {
-    const int percentage = getBatteryPercentage();
-    batteryLed[0] = percentage >= 75;
-    batteryLed[1] = percentage >= 50;
-    batteryLed[2] = percentage >= 25;
-
-    batteryBrightness = 0;
-    batteryFadeAmount = 1;
-    batteryCompletedCycles = 0;
-    batteryLastStep = 0;
-    batteryAnimationActive = true;
-    Serial.printf("Battery: %d%%\n", percentage);
 }

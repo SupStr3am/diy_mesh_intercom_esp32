@@ -18,7 +18,7 @@ class AudioManager {
         static OpusEncoder enc;
         static struct_message txMessage;
         static struct_message rxWorkMessage;
-        MeshManager meshManager;
+        MeshManager& meshManager;
         HardwareControls* controls = nullptr;
         uint8_t es8388Read(uint8_t reg);
         bool es8388Write(uint8_t reg, uint8_t value);
@@ -26,8 +26,7 @@ class AudioManager {
         bool initI2S();
     public:
         bool init();
-        AudioManager();
-        AudioManager(MeshManager &meshMgr);
+        explicit AudioManager(MeshManager &meshMgr);
         void setHardwareControls(HardwareControls* hardwareControls) { controls = hardwareControls; }
         void processTxAudio();
         void processRxAudio();

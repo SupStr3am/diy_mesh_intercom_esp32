@@ -3,16 +3,33 @@
 
 #include "Config.h"
 #include <Arduino.h>
+#include <Preferences.h>
 
-// Rotary encoder (volume), encoder push button (switch between output/mic volume),
-// mute button, 3 status LEDs and the battery level display.
+// Rotary encoder (volume), encoder push button (1 press: output volume, 2 presses: mic volume,
+// 3 presses: battery level, 4 presses: web access point), mute button and 3 status LEDs.
+// The encoder only changes a volume while its mode is active (see DisplayMode).
 // Call init() once in setup() and update() as often as possible from loop().
 class HardwareControls {
     private:
+        enum class DisplayMode { Idle, OutputVolume, MicVolume, Battery };
+
         volatile int outVolume = DEFAULT_VOLUME;
         volatile int micVolume = DEFAULT_VOLUME;
         volatile bool micMuted = false;
-        bool isOutputVolumeMode = true;
+
+        DisplayMode displayMode = DisplayMode::Idle;
+        unsigned long displayDeadline = 0;
+        int cachedBatteryPercentage = -1;
+        unsigned long batteryReadingTime = 0;
+        bool webToggleRequested = false;
+        bool flashing = false;
+        unsigned long flashStepTime = 0;
+        uint8_t flashPhase = 0;
+        int ledLevels[3] = {0, 0, 0};
+        Preferences preferences;
+        bool preferencesOpen = false;
+        int pressCount = 0;
+        unsigned long lastPressTime = 0;
 
         int lastEncoderState = 0;
         int accumulator = 0;
@@ -25,32 +42,30 @@ class HardwareControls {
         bool muteButtonChanging = false;
         unsigned long muteButtonChangeTime = 0;
 
-        unsigned long lastLedChange = 0;
-        bool ledsOff = true;
-
-        bool batteryAnimationActive = false;
-        bool batteryLed[3] = {false, false, false};
-        int batteryBrightness = 0;
-        int batteryFadeAmount = 1;
-        int batteryCompletedCycles = 0;
-        unsigned long batteryLastStep = 0;
-
+        void enterMode(DisplayMode mode);
         void updateEncoder();
         void updateEncoderButton();
         void updateMuteButton();
         void updateLeds();
         void setLeds(int led1, int led2, int led3);
+        void writeLeds(int led1, int led2, int led3);
         void ledsTurnOff();
-        void showVolumeOnLeds(int volume);
+        void showVolumeOnLeds(int volume, bool mirrored);
         int getBatteryPercentage();
+        void loadVolumes();
+        void saveVolumes();
     public:
         void init();
         void update();
         void showBattery();
+        bool takeWebToggleRequest();
+        void flashWebEnabled();
 
         int getOutputVolume() const { return outVolume; }
         int getMicVolume() const { return micVolume; }
         bool isMicMuted() const { return micMuted; }
+        int getCachedBatteryPercentage() const { return cachedBatteryPercentage; }
+        unsigned long getBatteryReadingTime() const { return batteryReadingTime; }
 };
 
 #endif

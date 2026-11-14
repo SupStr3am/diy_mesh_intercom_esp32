@@ -1,10 +1,13 @@
 #include "AudioManager.h"
+#include "SoundEffects.h"
 #include "driver/i2s.h"
 #include <Wire.h>
 #include "Config.h"
 #include <PCMFlowOpus.h>
 #include <Arduino.h>
 #include <List.hpp>
+#include <esp_heap_caps.h>
+#include <new>
 
 int16_t AudioManager::txAudioBuffer[AUDIO_BUFFER_SAMPLES];
 int16_t AudioManager::rxAudioBuffer[AUDIO_BUFFER_SAMPLES];
@@ -18,12 +21,7 @@ struct_message AudioManager::rxWorkMessage = {};
 
 OpusEncoder AudioManager::enc;
 
-AudioManager::AudioManager() : meshManager() {
-}
-
-AudioManager::AudioManager(MeshManager &meshMgr) {
-    meshManager = meshMgr;
-}
+AudioManager::AudioManager(MeshManager &meshMgr) : meshManager(meshMgr) {}
 
 uint8_t AudioManager::es8388Read(uint8_t reg) {
     Wire.beginTransmission(ES8388_ADDRESS);
@@ -403,6 +401,8 @@ void AudioManager::processTxAudio() {
         }
     }
 
+    // Account for capture frames even when encoding fails.
+    txMessage.sequence++;
     const size_t packetBytes = enc.encodeFrame(
         monoInputBuffer,
         frameCount,
@@ -415,14 +415,13 @@ void AudioManager::processTxAudio() {
         return;
     }
 
-    if (packetBytes > 200) {
+    if (packetBytes > sizeof(txMessage.payload)) {
         Serial.println("Packet Bytes too large.");
         return;
     }
 
     memset(txMessage.payload, 0, sizeof(txMessage.payload));
     memcpy(txMessage.source_mac, DEVICE_MAC.bytes, sizeof(DEVICE_MAC.bytes));
-    txMessage.sequence++;
     txMessage.packetBytes = (uint8_t)packetBytes;
     memcpy(txMessage.payload, opusPacket, packetBytes);
 
@@ -458,13 +457,21 @@ void AudioManager::processRxAudio() {
             if (packetBytes > 0 && packetBytes <= sizeof(rxWorkMessage.payload)) {
                 // Every talker needs its own decoder, they are stateful.
                 if (peer->decoder == nullptr) {
-                    peer->decoder = new OpusDecoder();
-                    if (!peer->decoder->begin(opusFormat)) {
-                        Serial.println("Opus decoder initialization failed.");
-                        delete peer->decoder;
-                        peer->decoder = nullptr;
+                    if (peer->decoderRetryPending && (long)(millis() - peer->decoderRetryTime) < 0) {
                         continue;
                     }
+                    peer->decoder = new (std::nothrow) OpusDecoder();
+                    if (peer->decoder == nullptr || !peer->decoder->begin(opusFormat)) {
+                        Serial.printf("Opus decoder initialization failed (free=%u largest=%u bytes); retrying in 1s\n",
+                                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+                        delete peer->decoder;
+                        peer->decoder = nullptr;
+                        peer->decoderRetryPending = true;
+                        peer->decoderRetryTime = millis() + 1000;
+                        continue;
+                    }
+                    peer->decoderRetryPending = false;
                 }
 
                 decodedFrames = peer->decoder->decodePacket(
@@ -483,6 +490,7 @@ void AudioManager::processRxAudio() {
             if (peer->decoder == nullptr || peer->plcFramesLeft == 0) {
                 // Talker stopped, wait for a new jitter warm-up.
                 peer->rxPlaying = false;
+                peer->resetRxSequence();
                 continue;
             }
 
@@ -506,6 +514,11 @@ void AudioManager::processRxAudio() {
         if (decodedFrames > mixedFrames) {
             mixedFrames = decodedFrames;
         }
+    }
+
+    const size_t effectFrames = SoundEffects::mix(mixBuffer, OPUS_FRAME_SAMPLES);
+    if (effectFrames > mixedFrames) {
+        mixedFrames = effectFrames;
     }
 
     if (mixedFrames == 0) {
@@ -534,5 +547,7 @@ void AudioManager::processRxAudio() {
 
     if (writeResult != ESP_OK) {
         Serial.printf("I2S write error: %d\n", writeResult);
+    } else if (bytesWritten != bytesToWrite) {
+        Serial.printf("I2S short write: %u of %u bytes\n", (unsigned)bytesWritten, (unsigned)bytesToWrite);
     }
 }
