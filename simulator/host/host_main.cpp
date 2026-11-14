@@ -37,6 +37,8 @@ int main(int argc, char** argv) {
     uint8_t mac[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
     double tone = 440.0;
     uint32_t seed = 1;
+    bool mutePressed = false;
+    uint32_t batteryMillivolts = 1050;
 
     for (int i = 1; i + 1 < argc; i += 2) {
         std::string key = argv[i];
@@ -47,12 +49,18 @@ int main(int argc, char** argv) {
             tone = atof(value.c_str());
         } else if (key == "--seed") {
             seed = (uint32_t)strtoul(value.c_str(), nullptr, 10);
+        } else if (key == "--mute-pressed") {
+            mutePressed = (value == "1");
+        } else if (key == "--battery-mv") {
+            batteryMillivolts = (uint32_t)strtoul(value.c_str(), nullptr, 10);
         }
     }
 
     host_set_mac(mac);
     host_set_tone_hz(tone);
     host_start(seed);
+    host_set_input_pin(PIN_MUTE_BUTTON, mutePressed ? HIGH : LOW);
+    host_set_adc_millivolts(PIN_BATTERY_ADC, batteryMillivolts);
 
     host_cpu_acquire();
     setup();

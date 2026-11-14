@@ -17,6 +17,7 @@ FIRMWARE_SOURCES = [
     "Peer.cpp",
     "AudioManager.cpp",
     "HardwareControls.cpp",
+    "SoundEffects.cpp",
 ]
 HOST_SOURCES = ["host_main.cpp", "host_runtime.cpp", "host_sleep.cpp"]
 
@@ -51,7 +52,8 @@ def find_list_library() -> Path:
 
 def _inputs() -> list:
     files = [PROJECT_ROOT / name for name in FIRMWARE_SOURCES + ["Config.h", "AudioManager.h",
-                                                                  "MeshManager.h", "Peer.h", "HardwareControls.h"]]
+                                                                  "MeshManager.h", "Peer.h", "HardwareControls.h",
+                                                                  "SoundEffects.h"]]
     files += [HOST_DIR / name for name in HOST_SOURCES]
     files += list((HOST_DIR / "shim").rglob("*.h"))
     return files

@@ -1,4 +1,5 @@
 #include "AudioManager.h"
+#include "SoundEffects.h"
 #include "driver/i2s.h"
 #include <Wire.h>
 #include "Config.h"
@@ -403,6 +404,8 @@ void AudioManager::processTxAudio() {
         }
     }
 
+    // Account for capture frames even when encoding fails.
+    txMessage.sequence++;
     const size_t packetBytes = enc.encodeFrame(
         monoInputBuffer,
         frameCount,
@@ -415,14 +418,13 @@ void AudioManager::processTxAudio() {
         return;
     }
 
-    if (packetBytes > 200) {
+    if (packetBytes > sizeof(txMessage.payload)) {
         Serial.println("Packet Bytes too large.");
         return;
     }
 
     memset(txMessage.payload, 0, sizeof(txMessage.payload));
     memcpy(txMessage.source_mac, DEVICE_MAC.bytes, sizeof(DEVICE_MAC.bytes));
-    txMessage.sequence++;
     txMessage.packetBytes = (uint8_t)packetBytes;
     memcpy(txMessage.payload, opusPacket, packetBytes);
 
@@ -483,6 +485,7 @@ void AudioManager::processRxAudio() {
             if (peer->decoder == nullptr || peer->plcFramesLeft == 0) {
                 // Talker stopped, wait for a new jitter warm-up.
                 peer->rxPlaying = false;
+                peer->resetRxSequence();
                 continue;
             }
 
@@ -506,6 +509,11 @@ void AudioManager::processRxAudio() {
         if (decodedFrames > mixedFrames) {
             mixedFrames = decodedFrames;
         }
+    }
+
+    const size_t effectFrames = SoundEffects::mix(mixBuffer, OPUS_FRAME_SAMPLES);
+    if (effectFrames > mixedFrames) {
+        mixedFrames = effectFrames;
     }
 
     if (mixedFrames == 0) {
@@ -534,5 +542,7 @@ void AudioManager::processRxAudio() {
 
     if (writeResult != ESP_OK) {
         Serial.printf("I2S write error: %d\n", writeResult);
+    } else if (bytesWritten != bytesToWrite) {
+        Serial.printf("I2S short write: %u of %u bytes\n", (unsigned)bytesWritten, (unsigned)bytesToWrite);
     }
 }

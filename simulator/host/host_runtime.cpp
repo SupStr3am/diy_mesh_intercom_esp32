@@ -48,6 +48,7 @@ static std::chrono::steady_clock::time_point g_start = std::chrono::steady_clock
 
 static std::atomic<int> g_pinIn[MAX_PINS];
 static std::atomic<uint32_t> g_adc[MAX_PINS];
+static std::atomic<bool> g_wifiStarted{false};
 static int g_pinOutLast[MAX_PINS];
 
 static uint8_t g_mac[6] = {0x02, 0, 0, 0, 0, 1};
@@ -184,6 +185,10 @@ int host_pin_read(int pin) {
     return (pin >= 0 && pin < MAX_PINS) ? g_pinIn[pin].load() : 1;
 }
 
+void host_set_input_pin(int pin, int value) {
+    if (pin >= 0 && pin < MAX_PINS) g_pinIn[pin] = value;
+}
+
 void host_pin_write(int pin, int value) {
     if (pin < 0 || pin >= MAX_PINS || g_pinOutLast[pin] == value) return;
     g_pinOutLast[pin] = value;
@@ -195,6 +200,13 @@ void host_pin_write(int pin, int value) {
 uint32_t host_adc_millivolts(int pin) {
     return (pin >= 0 && pin < MAX_PINS) ? g_adc[pin].load() : 0;
 }
+
+void host_set_adc_millivolts(int pin, uint32_t millivolts) {
+    if (pin >= 0 && pin < MAX_PINS) g_adc[pin] = millivolts;
+}
+
+void host_start_wifi() { g_wifiStarted = true; }
+bool host_wifi_started() { return g_wifiStarted.load(); }
 
 void pinMode(int, int) {}
 int digitalRead(int pin) { return host_pin_read(pin); }

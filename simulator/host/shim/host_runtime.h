@@ -20,8 +20,12 @@ uint32_t host_millis();
 
 // Pins and ADC
 int host_pin_read(int pin);
+void host_set_input_pin(int pin, int value);
 void host_pin_write(int pin, int value);
 uint32_t host_adc_millivolts(int pin);
+void host_set_adc_millivolts(int pin, uint32_t millivolts);
+void host_start_wifi();
+bool host_wifi_started();
 
 // ESP-NOW
 typedef void (*host_recv_cb_t)(const uint8_t* src_mac, const uint8_t* data, int len);

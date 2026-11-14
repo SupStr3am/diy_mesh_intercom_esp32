@@ -1,6 +1,10 @@
 import time
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
+import host_build
 from mesh_network import MeshNetwork, load_config
 
 
@@ -23,6 +27,36 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual((config["PIN_LED_1"], config["PIN_LED_2"], config["PIN_LED_3"]), (12, 14, 27))
         self.assertEqual(config["MAX_VOLUME"], 50)
         self.assertEqual(config["BATTERY_MAX_VOLTAGE"], 4.15)
+
+
+class AudioQueueTests(unittest.TestCase):
+    def test_loss_late_frames_and_sequence_wrap(self):
+        root = host_build.PROJECT_ROOT
+        host = host_build.HOST_DIR
+        with tempfile.TemporaryDirectory() as temporary:
+            executable = Path(temporary) / "test_audio_queue.exe"
+            subprocess.run([
+                host_build.find_compiler(), "-std=gnu++17", "-DHOST_BUILD",
+                "-I", str(host / "shim"), "-I", str(root),
+                "-I", str(host_build.find_list_library()),
+                str(host / "test_audio_queue.cpp"), str(root / "Peer.cpp"),
+                "-o", str(executable), "-static",
+            ], check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_sound_effects_mix_with_existing_audio(self):
+        root = host_build.PROJECT_ROOT
+        host = host_build.HOST_DIR
+        with tempfile.TemporaryDirectory() as temporary:
+            executable = Path(temporary) / "test_sound_effects.exe"
+            subprocess.run([
+                host_build.find_compiler(), "-std=gnu++17", "-DHOST_BUILD",
+                "-I", str(host / "shim"), "-I", str(root),
+                "-I", str(host_build.find_list_library()),
+                str(host / "test_sound_effects.cpp"), str(root / "SoundEffects.cpp"),
+                "-o", str(executable), "-static",
+            ], check=True)
+            subprocess.run([str(executable)], check=True)
 
 
 class TopologyTests(unittest.TestCase):
@@ -56,6 +90,146 @@ class TopologyTests(unittest.TestCase):
 
 
 class ControlsTests(unittest.TestCase):
+    def test_battery_refresh_success_then_failure_uses_latest_value(self):
+        root = host_build.PROJECT_ROOT
+        host = host_build.HOST_DIR
+        with tempfile.TemporaryDirectory() as temporary:
+            executable = Path(temporary) / "test_battery_refresh.exe"
+            subprocess.run([
+                host_build.find_compiler(), "-std=gnu++17", "-DHOST_BUILD",
+                "-I", str(host / "shim"), "-I", str(root),
+                "-I", str(host_build.find_list_library()),
+                str(host / "test_battery_refresh.cpp"), str(root / "HardwareControls.cpp"),
+                "-o", str(executable), "-static",
+            ], check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_startup_and_mute_sounds_without_received_audio(self):
+        network = MeshNetwork()
+        try:
+            device = network.add_device()
+            network.wait_ready()
+            time.sleep(0.5)
+            self.assertEqual(device.audio_out_bytes, 0)
+            self.assertTrue(wait_for(lambda: device.audio_out_bytes > 0, 3))
+            time.sleep(0.6)
+            before_mute = device.audio_out_bytes
+
+            network.set_mute_pressed(device.name, True)
+            self.assertTrue(wait_for(lambda: device.muted, 3))
+            self.assertTrue(wait_for(lambda: device.audio_out_bytes > before_mute, 3))
+            time.sleep(0.3)
+            before_unmute = device.audio_out_bytes
+
+            network.set_mute_pressed(device.name, False)
+            self.assertTrue(wait_for(lambda: not device.muted, 3))
+            self.assertTrue(wait_for(lambda: device.audio_out_bytes > before_unmute, 3))
+            self.assertEqual(device.sent["audio"], 0)
+        finally:
+            network.close()
+
+    def test_boot_battery_voltage_drives_led_thresholds(self):
+        network = MeshNetwork()
+        try:
+            cases = [
+                (920, (0, 0, 0)),
+                (969, (0, 0, 0)),
+                (970, (0, 0, 16)),
+                (1020, (0, 0, 16)),
+                (1021, (0, 16, 16)),
+                (1070, (0, 16, 16)),
+                (1071, (16, 16, 16)),
+                (1220, (16, 16, 16)),
+            ]
+            devices = [(network.add_device(battery_millivolts=mv), expected) for mv, expected in cases]
+            network.wait_ready()
+            for (millivolts, _), (device, expected) in zip(cases, devices):
+                with self.subTest(millivolts=millivolts):
+                    self.assertTrue(any("Battery:" in line for line in device.logs), list(device.logs))
+                    self.assertEqual(network.led_values(device.name), expected)
+        finally:
+            network.close()
+
+    def test_boot_battery_display_expires_and_is_cached(self):
+        network = MeshNetwork()
+        try:
+            start = time.monotonic()
+            device = network.add_device(battery_millivolts=1220)
+            self.assertTrue(wait_for(lambda: network.led_values(device.name) == (16, 16, 16), 3))
+            network.wait_ready()
+            network.set_battery_millivolts(device.name, 920)
+            time.sleep(max(0, 4.0 - (time.monotonic() - start)))
+            self.assertEqual(network.led_values(device.name), (16, 16, 16))
+            self.assertTrue(wait_for(lambda: network.led_values(device.name) == (0, 0, 0), 3))
+            self.assertLess(time.monotonic() - start, 6.5)
+
+            for _ in range(3):
+                network.press_encoder_button(device.name)
+                time.sleep(0.1)
+            self.assertTrue(wait_for(lambda: network.led_values(device.name) == (16, 16, 16), 3))
+            self.assertTrue(any("Battery ADC read failed" in line for line in device.logs))
+            self.assertTrue(any("Using last successful battery reading" in line for line in device.logs))
+        finally:
+            network.close()
+
+    def test_volumes_restore_after_device_restart(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "settings.txt"
+            network = MeshNetwork()
+            try:
+                device = network.add_device(preferences_path=path)
+                network.wait_ready()
+                self.assertTrue(wait_for(lambda: device.output_volume == 25 and device.mic_volume == 25, 3))
+                network.press_encoder_button(device.name)
+                time.sleep(0.2)
+                network.turn_encoder(device.name, 1)
+                self.assertTrue(wait_for(lambda: device.output_volume == 26 and path.exists(), 3))
+                time.sleep(0.7)
+                network.press_encoder_button(device.name)
+                time.sleep(0.15)
+                network.press_encoder_button(device.name)
+                time.sleep(0.2)
+                network.turn_encoder(device.name, -1)
+                self.assertTrue(wait_for(lambda: device.mic_volume == 24, 3))
+                network.remove_device(device.name)
+
+                restarted = network.add_device(preferences_path=path)
+                network.wait_ready()
+                self.assertTrue(wait_for(lambda: restarted.output_volume is not None, 3))
+                self.assertEqual((restarted.output_volume, restarted.mic_volume), (26, 24))
+            finally:
+                network.close()
+
+    def test_invalid_saved_volumes_use_defaults(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "settings.txt"
+            path.write_text("intercom.volumes 65535\n", encoding="ascii")
+            network = MeshNetwork()
+            try:
+                device = network.add_device(preferences_path=path)
+                network.wait_ready()
+                self.assertTrue(wait_for(lambda: device.output_volume is not None, 3))
+                self.assertEqual((device.output_volume, device.mic_volume), (25, 25))
+                self.assertTrue(any("Invalid saved volume settings" in line for line in device.logs))
+            finally:
+                network.close()
+
+    def test_volume_save_failure_is_reported(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            network = MeshNetwork()
+            try:
+                device = network.add_device(preferences_path=Path(temporary))
+                network.wait_ready()
+                network.press_encoder_button(device.name)
+                time.sleep(0.2)
+                network.turn_encoder(device.name, 1)
+                self.assertTrue(wait_for(lambda: device.output_volume == 26, 3))
+                self.assertTrue(wait_for(lambda: any(
+                    "Failed to save volume settings" in line or "settings not saved" in line
+                    for line in device.logs), 3))
+            finally:
+                network.close()
+
     def test_encoder_button_mute_and_leds_run_in_firmware(self):
         network = MeshNetwork()
         try:
@@ -64,25 +238,67 @@ class ControlsTests(unittest.TestCase):
             device = network.devices[name]
             self.assertTrue(wait_for(lambda: device.output_volume == 25, 5))
 
+            # Turning without an active volume mode must not change anything.
+            network.turn_encoder(name, 1)
+            time.sleep(0.5)
+            self.assertEqual(device.output_volume, 25)
+
+            network.press_encoder_button(name)
+            time.sleep(0.2)
             network.turn_encoder(name, 1)
             self.assertTrue(wait_for(lambda: device.output_volume == 26, 3))
             self.assertTrue(wait_for(lambda: network.led_values(name) == (16, 8, 0), 3))
             network.turn_encoder(name, -1)
             self.assertTrue(wait_for(lambda: device.output_volume == 25, 3))
 
+            # Two quick presses select the mic volume (mirrored LED bar).
+            time.sleep(0.7)
             network.press_encoder_button(name)
-            time.sleep(0.3)
+            time.sleep(0.2)
+            network.press_encoder_button(name)
+            time.sleep(0.2)
             network.turn_encoder(name, -1)
             self.assertTrue(wait_for(lambda: device.mic_volume == 24, 3))
             self.assertEqual(device.output_volume, 25)
+            self.assertTrue(wait_for(lambda: network.led_values(name) == (0, 6, 16), 3))
 
-            network.press_mute_button(name)
+            network.set_mute_pressed(name, True)
             self.assertTrue(wait_for(lambda: device.muted, 3))
-            network.press_mute_button(name)
+            time.sleep(0.2)
+            self.assertTrue(device.muted)
+            network.set_mute_pressed(name, False)
             self.assertTrue(wait_for(lambda: not device.muted, 3))
 
-            # LEDs switch off by themselves after the timeout.
-            self.assertTrue(wait_for(lambda: network.led_values(name) == (0, 0, 0), 8))
+            # The volume mode ends 2 seconds after the last turn and the LEDs switch off.
+            self.assertTrue(wait_for(lambda: network.led_values(name) == (0, 0, 0), 5))
+            network.turn_encoder(name, 1)
+            time.sleep(0.5)
+            self.assertEqual(device.mic_volume, 24)
+        finally:
+            network.close()
+
+    def test_mute_position_at_startup_and_audio_transmission(self):
+        network = MeshNetwork()
+        try:
+            muted = network.add_device(mute_pressed=True)
+            other = network.add_device()
+            network.set_link(muted.name, other.name, True)
+            network.wait_ready()
+            self.assertTrue(wait_for(lambda: muted.muted, 3))
+            self.assertTrue(wait_for(lambda: network.reachable_via(muted.name).get(other.name) == "direct", 10))
+            time.sleep(0.3)
+            self.assertEqual(muted.sent["audio"], 0)
+
+            network.set_mute_pressed(muted.name, False)
+            self.assertTrue(wait_for(lambda: not muted.muted, 3))
+            self.assertTrue(wait_for(lambda: muted.sent["audio"] > 0, 3))
+
+            network.set_mute_pressed(muted.name, True)
+            self.assertTrue(wait_for(lambda: muted.muted, 3))
+            time.sleep(0.15)
+            sent_when_muted = muted.sent["audio"]
+            time.sleep(0.3)
+            self.assertEqual(muted.sent["audio"], sent_when_muted)
         finally:
             network.close()
 
@@ -104,10 +320,12 @@ class MultiHopTests(unittest.TestCase):
             )
             self.assertEqual(network.reachable_via(a)[b], "direct")
 
+            time.sleep(0.5)
+            before_audio = dev_c.audio_out_bytes
             network.beep(a)
             self.assertTrue(wait_for(lambda: dev_a.mac_hex in dev_c.audio_from, 10))
             self.assertEqual(dev_c.audio_from[dev_a.mac_hex]["via"], b)
-            self.assertTrue(wait_for(lambda: dev_c.audio_out_bytes > 0, 5))
+            self.assertTrue(wait_for(lambda: dev_c.audio_out_bytes > before_audio, 5))
 
             # Cutting the middle link makes C unreachable for A.
             network.set_link(b, c, False)

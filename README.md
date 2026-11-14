@@ -1,6 +1,10 @@
 ﻿# diy_mesh_intercom_esp32
 A DIY Solution for an event intercom system using an esp32 and es8388
 
+The mesh audio packet carries up to 219 Opus bytes, matching the loopback packet limit.
+All intercom devices must run firmware with the same audio packet layout; update every
+device together when upgrading from the earlier 200-byte payload.
+
 ## Host simulator
 
 Runs the **real firmware code** (`.ino`, `MeshManager`, `AudioManager`, `HardwareControls`, ...)
@@ -19,13 +23,33 @@ Run: pick **Intercom simulator - 4 devices** (or 3) in VS Code Run and Debug, or
   only travel along connected links, so audio between non-neighbours is relayed by the devices
   in between. Presets: Line, Ring, Full, None. Drag nodes to move. Active links light up orange.
 - **Per device**: random MAC, LED brightness, rotary encoder (`<` `>` or mouse wheel over the
-  LEDs), encoder switch (toggles output/mic volume), mute button, battery slider, peer table
+  LEDs), encoder switch (1 press: output volume, 2: mic volume, 3: battery; turning only works while a volume mode is shown), latching mute switch, battery input slider, peer table
   (direct / via X / unreachable) and who it currently hears via which hop.
 - **Listen**: choose a device (or all) to hear on your headphones. Each device sends its own beep.
 - Routes need about 10-15 s to converge after changing the topology.
 
 The controls live in the firmware (`HardwareControls.h/.cpp`); pins and limits are in `Config.h`:
 mute button GPIO13, encoder CLK/DT/SW 34/35/32, LEDs 12/14/27.
+The microphone is muted when the mute switch reads HIGH on GPIO13, including at startup.
+Output and microphone volume settings are saved to nonvolatile storage on each change and
+restored after reboot. Missing or invalid settings use the default volume; storage errors
+are reported on the serial log. The simulator retains settings per simulated MAC address
+within a simulator session only.
+
+Short synthesized startup, mute, and unmute chimes play locally through the speaker.
+They are mixed with incoming audio, follow the output volume, and are not transmitted.
+The startup chime is requested 1.5 seconds after the audio tasks start without blocking
+the main loop; a new sound request replaces any chime still playing.
+
+The battery divider is connected to GPIO2 (ADC2). On the original ESP32, Wi-Fi reserves
+ADC2, so the firmware reads and caches the battery level before starting Wi-Fi and
+ESP-NOW, displaying it for five seconds. Three encoder button presses attempt a fresh
+reading; if successful it replaces the cached value, otherwise the last successful
+reading is displayed. The cache is reset on reboot. LED3 lights at 25%, LED2 at 50%,
+and LED1 at 75%. If no reading succeeds, the serial log reports the error and the battery
+LEDs remain off. The legacy ADC driver and calibration coexist with the legacy I2S audio
+driver. The simulator models ADC2 being unavailable after Wi-Fi starts: moving the battery
+slider after startup does not change the cached level.
 
 Limitations: Opus is replaced by a mu-law stand-in, and the simulated CPU is cooperatively
 scheduled, so timing differs from the ESP32.

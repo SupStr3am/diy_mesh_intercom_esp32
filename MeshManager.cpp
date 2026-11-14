@@ -296,6 +296,7 @@ void MeshManager::compileShortestNextHopPaths() {
 }
 
 void MeshManager::publishMessage(struct_message &msg) {
+    static const uint8_t noRoute[6] = {};
     for (int i = 0; i < peers.getSize(); ++i) {
         Peer* peer = peers.get(i);
         if (peer == nullptr) {
@@ -303,11 +304,14 @@ void MeshManager::publishMessage(struct_message &msg) {
         }
 
         memcpy(msg.destination_mac, peer->macAddress, sizeof(mac_addr));
-        if (peer->isDirect) {
-            esp_now_send(peer->macAddress, (uint8_t*)&msg, sizeof(struct_message));
-        } else {
-            esp_now_send(peer->nextHopTo, (uint8_t*)&msg, sizeof(struct_message));
-        }   
+        const uint8_t* nextHop = peer->isDirect ? peer->macAddress : peer->nextHopTo;
+        if (memcmp(nextHop, noRoute, sizeof(noRoute)) == 0) {
+            continue;
+        }
+        esp_err_t result = esp_now_send(nextHop, (uint8_t*)&msg, sizeof(struct_message));
+        if (result != ESP_OK) {
+            Serial.printf("ESP-NOW audio send error: %d\n", (int)result);
+        }
     }
 }
 

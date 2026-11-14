@@ -15,11 +15,31 @@ bool Peer::popRxMessage(struct_message &out) {
 
     portENTER_CRITICAL(&rxRingMux);
 
-    if (rxTail != rxHead && rxRing[rxTail].full) {
-        out = rxRing[rxTail].msg;
+    while (rxTail != rxHead && rxRing[rxTail].full) {
+        const struct_message &message = rxRing[rxTail].msg;
+        if (rxSequenceValid) {
+            const int16_t distance = (int16_t)(message.sequence - rxExpectedSequence);
+            if (distance > 0 && distance <= RX_PLC_MAX_FRAMES) {
+                break;
+            }
+            if (distance < 0) {
+                rxRing[rxTail].full = false;
+                rxTail = (rxTail + 1) % RX_RING_SLOTS;
+                continue;
+            }
+        }
+
+        out = message;
         rxRing[rxTail].full = false;
         rxTail = (rxTail + 1) % RX_RING_SLOTS;
+        rxExpectedSequence = out.sequence;
+        rxSequenceValid = true;
         gotMessage = true;
+        break;
+    }
+
+    if (rxSequenceValid) {
+        rxExpectedSequence++;
     }
 
     portEXIT_CRITICAL(&rxRingMux);

@@ -34,10 +34,12 @@ class DevicePanel(ttk.LabelFrame):
 
         ttk.Button(self, text="<", width=3, command=lambda: net.turn_encoder(name, -1)).grid(row=1, column=2)
         ttk.Button(self, text=">", width=3, command=lambda: net.turn_encoder(name, 1)).grid(row=1, column=3)
-        ttk.Button(self, text="Encoder SW (out/mic)", command=lambda: net.press_encoder_button(name)
+        ttk.Button(self, text="Encoder SW (1× out, 2× mic, 3× battery)", command=lambda: net.press_encoder_button(name)
                    ).grid(row=2, column=0, columnspan=2, sticky="we")
-        ttk.Button(self, text="Mute", command=lambda: net.press_mute_button(name)
-                   ).grid(row=2, column=2, columnspan=2, sticky="we")
+        self.mute_pressed = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self, text="Mute (pressed)", variable=self.mute_pressed,
+                        command=lambda: net.set_mute_pressed(name, self.mute_pressed.get())
+                        ).grid(row=2, column=2, columnspan=2, sticky="we")
         ttk.Button(self, text="Beep", command=lambda: net.beep(name)).grid(row=3, column=0, sticky="we")
 
         self.battery = tk.IntVar(value=1050)

@@ -3,6 +3,7 @@
 #include "AudioManager.h"
 #include "MeshManager.h"
 #include "HardwareControls.h"
+#include "SoundEffects.h"
 
 TaskHandle_t g_audioTaskHandle = nullptr;
 TaskHandle_t g_audioRxTaskHandle = nullptr;
@@ -14,6 +15,9 @@ HardwareControls hardwareControls;
 unsigned long lastHealthMessageTime = 0;
 unsigned long lastLSAMessageTime = 0;
 unsigned long lastDirectPeerMaintenanceTime = 0;
+bool lastMuteState = false;
+unsigned long audioReadyTime = 0;
+bool startupSoundPending = true;
 
 void audioTxTask(void *parameter)
 {
@@ -41,6 +45,8 @@ void audioRxTask(void *parameter)
 
 void setup() {
     Serial.begin(115200);
+    hardwareControls.init();
+    lastMuteState = hardwareControls.isMicMuted();
     delay(1000);
 
     Serial.println();
@@ -102,8 +108,7 @@ void setup() {
         }
     }
 
-    hardwareControls.init();
-
+    audioReadyTime = millis();
     Serial.println("ESP-NOW audio running.\n");
     lastDirectPeerMaintenanceTime = millis();
     lastHealthMessageTime = millis();
@@ -112,6 +117,14 @@ void setup() {
 
 void loop() {
     hardwareControls.update();
+    const bool muted = hardwareControls.isMicMuted();
+    if (muted != lastMuteState) {
+        lastMuteState = muted;
+        SoundEffects::play(muted ? SoundEffects::Effect::Mute : SoundEffects::Effect::Unmute);
+    } else if (startupSoundPending && millis() - audioReadyTime >= STARTUP_SOUND_DELAY_MS) {
+        startupSoundPending = false;
+        SoundEffects::play(SoundEffects::Effect::Startup);
+    }
 
     if (millis() - lastHealthMessageTime >= HEALTH_MESSAGE_INTERVAL_MS) {
         lastHealthMessageTime = millis();
@@ -127,4 +140,7 @@ void loop() {
         lastDirectPeerMaintenanceTime = millis();
         meshManager.maintainDirectPeers();
     }
+
+    // Let the audio capture task use the shared core between control checks.
+    delay(1);
 }

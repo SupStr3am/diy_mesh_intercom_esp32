@@ -6,7 +6,7 @@
 
 class WiFiClass {
 public:
-    bool mode(int) { return true; }
+    bool mode(int) { host_start_wifi(); return true; }
 };
 
 extern WiFiClass WiFi;

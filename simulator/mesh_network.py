@@ -6,9 +6,11 @@ editable topology of physical links and keeps the state reported by the devices.
 """
 
 import queue
+import os
 import random
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
@@ -89,12 +91,14 @@ class MeshNetwork:
         self.link_activity = {}
         self.audio_listeners = []
         self.frame_sizes = None
+        self._preferences_dir = tempfile.TemporaryDirectory(prefix="intercom-prefs-")
         self._lock = threading.RLock()
         self._tone_cursor = random.randrange(len(TONE_FREQUENCIES))
 
     # ------------------------------------------------------------ devices
 
-    def add_device(self, name=None, mac=None, tone=None):
+    def add_device(self, name=None, mac=None, tone=None, mute_pressed=False, battery_millivolts=1050,
+                   preferences_path=None):
         with self._lock:
             if name is None:
                 number = next(n for n in range(1, 1000) if f"Device {n}" not in self.devices)
@@ -109,10 +113,16 @@ class MeshNetwork:
             device = Device(name, mac, tone)
             self.devices[name] = device
 
+        environment = os.environ.copy()
+        if preferences_path is None:
+            preferences_path = Path(self._preferences_dir.name) / f"{device.mac_hex}.txt"
+        environment["INTERCOM_PREFS_FILE"] = str(preferences_path)
         device.process = subprocess.Popen(
             [str(self.executable), "--mac", device.mac_hex, "--tone", str(tone),
-             "--seed", str(int.from_bytes(mac[:4], "big"))],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+             "--seed", str(int.from_bytes(mac[:4], "big")),
+             "--mute-pressed", "1" if mute_pressed else "0",
+             "--battery-mv", str(battery_millivolts)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         threading.Thread(target=self._read_loop, args=(device,), daemon=True).start()
@@ -146,6 +156,7 @@ class MeshNetwork:
     def close(self):
         for name in list(self.devices):
             self.remove_device(name)
+        self._preferences_dir.cleanup()
 
     def name_of(self, mac_hex):
         for device in self.devices.values():
@@ -231,7 +242,7 @@ class MeshNetwork:
             device.logs.append(rest)
 
     def _classify(self, frame):
-        sizes = self.frame_sizes or {"health": 7, "lsa": 56, "audio": 216}
+        sizes = self.frame_sizes or {"health": 7, "lsa": 56, "audio": 236}
         for kind, size in sizes.items():
             if len(frame) == size:
                 return kind
@@ -285,8 +296,8 @@ class MeshNetwork:
     def press_encoder_button(self, name):
         self.tap(name, self.config["PIN_ENCODER_SW"])
 
-    def press_mute_button(self, name):
-        self.tap(name, self.config["PIN_MUTE_BUTTON"])
+    def set_mute_pressed(self, name, pressed):
+        self.set_pin(name, self.config["PIN_MUTE_BUTTON"], 1 if pressed else 0)
 
     def beep(self, name):
         self.devices[name].send("BEEP")

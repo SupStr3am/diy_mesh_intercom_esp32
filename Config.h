@@ -36,11 +36,11 @@ static constexpr int MAX_VOLUME = 50;
 static constexpr int DEFAULT_VOLUME = 25;
 
 static constexpr int MAX_LED_BRIGHTNESS = 16;
-static constexpr unsigned long LED_TIMEOUT_MS = 4000;
 static constexpr unsigned long BUTTON_DEBOUNCE_MS = 5;
-
-static constexpr int BATTERY_SHOW_CYCLES = 4;
-static constexpr unsigned long BATTERY_ANIMATION_STEP_MS = 100;
+static constexpr unsigned long MULTI_PRESS_WINDOW_MS = 500; // Max gap between encoder presses of one sequence.
+static constexpr unsigned long VOLUME_VIEW_MS = 5000;       // Volume mode timeout after entering it.
+static constexpr unsigned long VOLUME_ACTIVE_MS = 2000;     // Volume mode timeout after the last encoder turn.
+static constexpr unsigned long BATTERY_SHOW_MS = 5000;
 static constexpr float BATTERY_DIVIDER_R1_OHMS = 27000.0f;
 static constexpr float BATTERY_DIVIDER_R2_OHMS = 10000.0f;
 static constexpr float BATTERY_MAX_VOLTAGE = 4.15f;
@@ -60,9 +60,11 @@ static constexpr uint8_t OPUS_FRAME_DURATION_MS = 40;
 static constexpr size_t OPUS_FRAME_SAMPLES = (SAMPLE_RATE * OPUS_FRAME_DURATION_MS) / 1000;
 static constexpr size_t AUDIO_BUFFER_SAMPLES = OPUS_FRAME_SAMPLES * I2S_CHANNELS;
 static constexpr int OPUS_BITRATE = 32000;
-static constexpr size_t OPUS_PACKET_CAPACITY = 400;
+// Match the loopback's maximum Opus payload, including variable bitrate peaks.
+static constexpr size_t OPUS_PACKET_CAPACITY = 219;
 static constexpr uint8_t TX_TASK_CORE = 1;
 static constexpr uint8_t RX_TASK_CORE = 0;
+static constexpr unsigned long STARTUP_SOUND_DELAY_MS = 250;
 
 static constexpr int RX_JITTER_WARMUP_PACKETS = 2;
 static constexpr int RX_RING_SLOTS = 12;
@@ -91,7 +93,7 @@ typedef struct {
     uint16_t sequence;
     uint8_t ttl;
     uint8_t packetBytes;
-    uint8_t payload[200];
+    uint8_t payload[OPUS_PACKET_CAPACITY];
 } struct_message;
 
 struct RxMessageSlot {
