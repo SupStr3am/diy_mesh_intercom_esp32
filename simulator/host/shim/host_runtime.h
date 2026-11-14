@@ -26,6 +26,7 @@ uint32_t host_adc_millivolts(int pin);
 void host_set_adc_millivolts(int pin, uint32_t millivolts);
 void host_start_wifi();
 bool host_wifi_started();
+bool host_decoder_init_allowed();
 
 // ESP-NOW
 typedef void (*host_recv_cb_t)(const uint8_t* src_mac, const uint8_t* data, int len);

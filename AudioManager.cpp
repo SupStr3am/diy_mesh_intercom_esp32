@@ -6,6 +6,8 @@
 #include <PCMFlowOpus.h>
 #include <Arduino.h>
 #include <List.hpp>
+#include <esp_heap_caps.h>
+#include <new>
 
 int16_t AudioManager::txAudioBuffer[AUDIO_BUFFER_SAMPLES];
 int16_t AudioManager::rxAudioBuffer[AUDIO_BUFFER_SAMPLES];
@@ -19,12 +21,7 @@ struct_message AudioManager::rxWorkMessage = {};
 
 OpusEncoder AudioManager::enc;
 
-AudioManager::AudioManager() : meshManager() {
-}
-
-AudioManager::AudioManager(MeshManager &meshMgr) {
-    meshManager = meshMgr;
-}
+AudioManager::AudioManager(MeshManager &meshMgr) : meshManager(meshMgr) {}
 
 uint8_t AudioManager::es8388Read(uint8_t reg) {
     Wire.beginTransmission(ES8388_ADDRESS);
@@ -460,13 +457,21 @@ void AudioManager::processRxAudio() {
             if (packetBytes > 0 && packetBytes <= sizeof(rxWorkMessage.payload)) {
                 // Every talker needs its own decoder, they are stateful.
                 if (peer->decoder == nullptr) {
-                    peer->decoder = new OpusDecoder();
-                    if (!peer->decoder->begin(opusFormat)) {
-                        Serial.println("Opus decoder initialization failed.");
-                        delete peer->decoder;
-                        peer->decoder = nullptr;
+                    if (peer->decoderRetryPending && (long)(millis() - peer->decoderRetryTime) < 0) {
                         continue;
                     }
+                    peer->decoder = new (std::nothrow) OpusDecoder();
+                    if (peer->decoder == nullptr || !peer->decoder->begin(opusFormat)) {
+                        Serial.printf("Opus decoder initialization failed (free=%u largest=%u bytes); retrying in 1s\n",
+                                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+                        delete peer->decoder;
+                        peer->decoder = nullptr;
+                        peer->decoderRetryPending = true;
+                        peer->decoderRetryTime = millis() + 1000;
+                        continue;
+                    }
+                    peer->decoderRetryPending = false;
                 }
 
                 decodedFrames = peer->decoder->decodePacket(

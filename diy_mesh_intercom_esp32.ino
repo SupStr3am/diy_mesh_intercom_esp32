@@ -4,13 +4,15 @@
 #include "MeshManager.h"
 #include "HardwareControls.h"
 #include "SoundEffects.h"
+#include "WebDashboard.h"
 
 TaskHandle_t g_audioTaskHandle = nullptr;
 TaskHandle_t g_audioRxTaskHandle = nullptr;
 
 MeshManager meshManager;
-AudioManager audioManager;
+AudioManager audioManager(meshManager);
 HardwareControls hardwareControls;
+WebDashboard webDashboard;
 
 unsigned long lastHealthMessageTime = 0;
 unsigned long lastLSAMessageTime = 0;
@@ -52,7 +54,6 @@ void setup() {
     Serial.println();
     Serial.println("ESP32 + ES8388 Intercom Mesh");
 
-    meshManager = MeshManager();
     if (!meshManager.init()) {
         Serial.println("MeshManager initialization failed.");
         while (true) {
@@ -60,7 +61,6 @@ void setup() {
         }
     }
 
-    audioManager = AudioManager(meshManager);
     audioManager.setHardwareControls(&hardwareControls);
     if (!audioManager.init()) {
         Serial.println("AudioManager initialization failed.");
@@ -73,7 +73,7 @@ void setup() {
     BaseType_t taskCreated = xTaskCreatePinnedToCore(
         audioTxTask,
         "audioTxTask",
-        32768,
+        TX_TASK_STACK_BYTES,
         nullptr,
         1,
         &g_audioTaskHandle,
@@ -93,7 +93,7 @@ void setup() {
     taskCreated = xTaskCreatePinnedToCore(
         audioRxTask,
         "audioRxTask",
-        32768,
+        RX_TASK_STACK_BYTES,
         nullptr,
         1,
         &g_audioRxTaskHandle,
@@ -117,6 +117,12 @@ void setup() {
 
 void loop() {
     hardwareControls.update();
+    if (hardwareControls.takeWebToggleRequest()) {
+        if (webDashboard.toggle(hardwareControls, meshManager) && webDashboard.isEnabled()) {
+            hardwareControls.flashWebEnabled();
+        }
+    }
+    webDashboard.update(hardwareControls);
     const bool muted = hardwareControls.isMicMuted();
     if (muted != lastMuteState) {
         lastMuteState = muted;

@@ -25,6 +25,15 @@ static void send_peer_snapshot() {
                 (hasRoute ? hex6(peer->nextHopTo) : std::string("-"));
     }
     host_send_line(line.c_str());
+    TopologySnapshot topology;
+    meshManager.getTopologySnapshot(topology);
+    std::string map = "TOPOLOGY";
+    for (int i = 0; i < topology.count; ++i) {
+        const TopologyNode& node = topology.nodes[i];
+        map += " " + hex6(node.mac.bytes) + "," + (node.direct ? "D" : "I");
+        for (int j = 0; j < node.neighborCount; ++j) map += "," + hex6(node.neighbors[j].bytes);
+    }
+    host_send_line(map.c_str());
 }
 
 static void send_state(int out, int mic, bool muted) {

@@ -64,6 +64,9 @@ static constexpr int OPUS_BITRATE = 32000;
 static constexpr size_t OPUS_PACKET_CAPACITY = 219;
 static constexpr uint8_t TX_TASK_CORE = 1;
 static constexpr uint8_t RX_TASK_CORE = 0;
+// ESP32 FreeRTOS stack sizes are in bytes; retain headroom above measured Opus usage.
+static constexpr uint32_t TX_TASK_STACK_BYTES = 28672;
+static constexpr uint32_t RX_TASK_STACK_BYTES = 20480;
 static constexpr unsigned long STARTUP_SOUND_DELAY_MS = 250;
 
 static constexpr int RX_JITTER_WARMUP_PACKETS = 2;

@@ -23,6 +23,8 @@ class Peer {
 
         // Audio playback state, only touched by the audio RX task.
         OpusDecoder* decoder = nullptr; // Created on the first received audio packet.
+        unsigned long decoderRetryTime = 0;
+        bool decoderRetryPending = false;
         bool rxPlaying = false;
         uint8_t plcFramesLeft = 0;
         bool rxSequenceValid = false;

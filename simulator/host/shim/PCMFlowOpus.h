@@ -27,7 +27,7 @@ public:
     OpusDecoder(const OpusDecoder&) = delete;
     OpusDecoder& operator=(const OpusDecoder&) = delete;
 
-    bool begin(const PCMFormat&) { return true; }
+    bool begin(const PCMFormat&) { return host_decoder_init_allowed(); }
     void end() {}
     size_t decodePacket(const uint8_t* packet, size_t packetBytes, int16_t* pcm, size_t maxFrames);
 

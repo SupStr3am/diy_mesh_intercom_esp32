@@ -62,6 +62,7 @@ class Device:
         self.mic_volume = None
         self.muted = False
         self.peers = {}  # mac hex -> (direct, next hop mac hex or None)
+        self.topology = {}  # mac hex -> (direct, advertised direct neighbors)
         self.audio_from = {}  # source mac hex -> {"time", "via", "packets"}
         self.audio_out_bytes = 0
         self.last_audio_out = 0.0
@@ -233,6 +234,12 @@ class MeshNetwork:
                 mac, kind, hop = token.split(",")
                 peers[mac] = (kind == "D", None if hop == "-" else hop)
             device.peers = peers
+        elif command == "TOPOLOGY":
+            nodes = {}
+            for token in rest.split():
+                fields = token.split(",")
+                nodes[fields[0]] = (fields[1] == "D", fields[2:])
+            device.topology = nodes
         elif command == "READY":
             sizes = rest.split()
             if len(sizes) == 3:

@@ -37,6 +37,7 @@ void HardwareControls::init() {
 
     pinMode(PIN_BATTERY_ADC, INPUT);
     cachedBatteryPercentage = getBatteryPercentage();
+    if (cachedBatteryPercentage >= 0) batteryReadingTime = millis();
     enterMode(DisplayMode::Battery);
 }
 
@@ -44,6 +45,7 @@ void HardwareControls::showBattery() {
     const int percentage = getBatteryPercentage();
     if (percentage >= 0) {
         cachedBatteryPercentage = percentage;
+        batteryReadingTime = millis();
     } else if (cachedBatteryPercentage >= 0) {
         Serial.println("Using last successful battery reading");
     }
@@ -166,17 +168,19 @@ void HardwareControls::updateEncoderButton() {
             pressCount = 0;
         }
         lastPressTime = now;
-        if (pressCount < 4) {
+        if (pressCount < 5) {
             pressCount++;
         }
 
-        // Each press acts immediately; presses beyond 3 are ignored.
+        // Each press acts immediately; presses beyond 4 are ignored.
         if (pressCount == 1) {
             enterMode(DisplayMode::OutputVolume);
         } else if (pressCount == 2) {
             enterMode(DisplayMode::MicVolume);
         } else if (pressCount == 3) {
             showBattery();
+        } else if (pressCount == 4) {
+            webToggleRequested = true;
         }
     }
 }
@@ -246,12 +250,43 @@ void HardwareControls::updateLeds() {
     if (displayMode != DisplayMode::Idle && (long)(millis() - displayDeadline) >= 0) {
         enterMode(DisplayMode::Idle);
     }
+    if (flashing && millis() - flashStepTime >= 120) {
+        flashStepTime = millis();
+        ++flashPhase;
+        if (flashPhase >= 8) {
+            flashing = false;
+            writeLeds(ledLevels[0], ledLevels[1], ledLevels[2]);
+        } else {
+            const int brightness = flashPhase % 2 == 0 ? MAX_LED_BRIGHTNESS : 0;
+            writeLeds(brightness, brightness, brightness);
+        }
+    }
 }
 
 void HardwareControls::setLeds(int led1, int led2, int led3) {
+    ledLevels[0] = led1;
+    ledLevels[1] = led2;
+    ledLevels[2] = led3;
+    if (!flashing) writeLeds(led1, led2, led3);
+}
+
+void HardwareControls::writeLeds(int led1, int led2, int led3) {
     analogWrite(PIN_LED_1, led1);
     analogWrite(PIN_LED_2, led2);
     analogWrite(PIN_LED_3, led3);
+}
+
+bool HardwareControls::takeWebToggleRequest() {
+    const bool requested = webToggleRequested;
+    webToggleRequested = false;
+    return requested;
+}
+
+void HardwareControls::flashWebEnabled() {
+    flashing = true;
+    flashStepTime = millis();
+    flashPhase = 0;
+    writeLeds(MAX_LED_BRIGHTNESS, MAX_LED_BRIGHTNESS, MAX_LED_BRIGHTNESS);
 }
 
 // The mic bar is mirrored (fills from LED3 towards LED1) to tell it apart from the output bar.

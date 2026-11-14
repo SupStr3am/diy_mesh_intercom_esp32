@@ -49,6 +49,7 @@ static std::chrono::steady_clock::time_point g_start = std::chrono::steady_clock
 static std::atomic<int> g_pinIn[MAX_PINS];
 static std::atomic<uint32_t> g_adc[MAX_PINS];
 static std::atomic<bool> g_wifiStarted{false};
+static std::atomic<bool> g_decoderInitAllowed{true};
 static int g_pinOutLast[MAX_PINS];
 
 static uint8_t g_mac[6] = {0x02, 0, 0, 0, 0, 1};
@@ -207,6 +208,7 @@ void host_set_adc_millivolts(int pin, uint32_t millivolts) {
 
 void host_start_wifi() { g_wifiStarted = true; }
 bool host_wifi_started() { return g_wifiStarted.load(); }
+bool host_decoder_init_allowed() { return g_decoderInitAllowed.load(); }
 
 void pinMode(int, int) {}
 int digitalRead(int pin) { return host_pin_read(pin); }
@@ -448,6 +450,9 @@ static void reader_thread() {
             if (in >> pin >> mv && pin >= 0 && pin < MAX_PINS) g_adc[pin] = mv;
         } else if (cmd == "BEEP") {
             g_beepNow = true;
+        } else if (cmd == "DECODER_FAIL") {
+            int fail;
+            if (in >> fail) g_decoderInitAllowed = !fail;
         } else if (cmd == "QUIT") {
             break;
         }

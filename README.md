@@ -36,6 +36,43 @@ restored after reboot. Missing or invalid settings use the default volume; stora
 are reported on the serial log. The simulator retains settings per simulated MAC address
 within a simulator session only.
 
+## On-demand phone dashboard
+
+Press the rotary encoder button four times in quick succession (no more than 500 ms between
+presses) to enable the local dashboard. The LEDs flash four times when it starts. Connect
+your phone to the open Wi-Fi network `IC_` followed by the device's station MAC address
+in uppercase without colons (for example `IC_021122334455`), then open
+**http://192.168.4.1/** in a browser. The network has no internet connection; a phone may
+warn about this or ask whether to remain connected. Four quick presses again turn it off.
+It is off after every boot.
+
+The page is read-only and shows the connected device's output volume, mic gain, mute
+switch, last successful battery reading and its age, MAC address, Wi-Fi channel and
+uptime. It refreshes every two seconds while open. A topology map uses already received
+health and link-state messages, refreshing every five seconds without sending extra mesh
+messages. Solid lines are current direct links to this device; dashed lines are last
+reported links between other nodes and can be stale. Nodes in advertised neighbor lists
+can appear before their own link-state message arrives. Other nodes' settings are not
+available. Three-press battery behavior still occurs on the way to four presses.
+The access point uses the mesh radio's current channel, without intentionally changing
+the station interface. Wi-Fi clients and ESP-NOW share airtime, so activating or using the
+page may cause audio interruptions or degradation; test with the intended number of nodes.
+The host simulator does not model radio contention.
+While the dashboard is enabled, serial output every five seconds reports the current and
+expected channel, connected AP clients, received health/audio packet counts, and immediate
+audio send errors, plus free heap, largest heap block, and audio task stack high-water marks
+(bytes). HTTP request and response-error counts help diagnose browser
+connectivity. These counters help distinguish phone association from mesh reception; they do not
+report DHCP lease success. Decoder initialization failures log heap availability and retry
+at most once per second per peer.
+The TX and RX task stack reservations are configured in `Config.h`; their current sizes were
+reduced to preserve heap for Wi-Fi and Opus after measuring stack use on the device. Monitor
+the reported high-water marks under the intended number of talkers and audio conditions.
+
+**Anyone nearby can connect to this password-free network and view the status page.**
+Use it only where that is acceptable and turn it off when finished. No remote controls
+are exposed.
+
 Short synthesized startup, mute, and unmute chimes play locally through the speaker.
 They are mixed with incoming audio, follow the output volume, and are not transmitted.
 The startup chime is requested 1.5 seconds after the audio tasks start without blocking

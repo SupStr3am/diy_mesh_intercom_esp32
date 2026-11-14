@@ -6,7 +6,7 @@
 #include <Preferences.h>
 
 // Rotary encoder (volume), encoder push button (1 press: output volume, 2 presses: mic volume,
-// 3 presses: battery level), mute button and 3 status LEDs.
+// 3 presses: battery level, 4 presses: web access point), mute button and 3 status LEDs.
 // The encoder only changes a volume while its mode is active (see DisplayMode).
 // Call init() once in setup() and update() as often as possible from loop().
 class HardwareControls {
@@ -20,6 +20,12 @@ class HardwareControls {
         DisplayMode displayMode = DisplayMode::Idle;
         unsigned long displayDeadline = 0;
         int cachedBatteryPercentage = -1;
+        unsigned long batteryReadingTime = 0;
+        bool webToggleRequested = false;
+        bool flashing = false;
+        unsigned long flashStepTime = 0;
+        uint8_t flashPhase = 0;
+        int ledLevels[3] = {0, 0, 0};
         Preferences preferences;
         bool preferencesOpen = false;
         int pressCount = 0;
@@ -42,6 +48,7 @@ class HardwareControls {
         void updateMuteButton();
         void updateLeds();
         void setLeds(int led1, int led2, int led3);
+        void writeLeds(int led1, int led2, int led3);
         void ledsTurnOff();
         void showVolumeOnLeds(int volume, bool mirrored);
         int getBatteryPercentage();
@@ -51,10 +58,14 @@ class HardwareControls {
         void init();
         void update();
         void showBattery();
+        bool takeWebToggleRequest();
+        void flashWebEnabled();
 
         int getOutputVolume() const { return outVolume; }
         int getMicVolume() const { return micVolume; }
         bool isMicMuted() const { return micMuted; }
+        int getCachedBatteryPercentage() const { return cachedBatteryPercentage; }
+        unsigned long getBatteryReadingTime() const { return batteryReadingTime; }
 };
 
 #endif

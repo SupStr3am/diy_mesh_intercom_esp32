@@ -38,6 +38,7 @@ typedef void* TaskHandle_t;
 #define pdFAIL 0
 #define portMAX_DELAY 0xFFFFFFFFu
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms))
+inline uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t) { return 0; }
 
 typedef struct { int unused; } portMUX_TYPE;
 #define portMUX_INITIALIZER_UNLOCKED {0}

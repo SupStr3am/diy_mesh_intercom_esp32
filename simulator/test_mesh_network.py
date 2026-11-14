@@ -90,6 +90,95 @@ class TopologyTests(unittest.TestCase):
 
 
 class ControlsTests(unittest.TestCase):
+    def test_dashboard_and_four_press_led_feedback(self):
+        root = host_build.PROJECT_ROOT
+        host = host_build.HOST_DIR
+        with tempfile.TemporaryDirectory() as temporary:
+            executable = Path(temporary) / "test_web_dashboard.exe"
+            subprocess.run([
+                host_build.find_compiler(), "-std=gnu++17", "-DHOST_BUILD",
+                "-I", str(host / "shim"), "-I", str(root),
+                "-I", str(host_build.find_list_library()),
+                str(host / "test_web_dashboard.cpp"), str(root / "HardwareControls.cpp"),
+                str(root / "WebDashboard.cpp"), "-o", str(executable), "-static",
+            ], check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_dashboard_toggle_preserves_mesh_traffic(self):
+        network = MeshNetwork()
+        try:
+            device = network.add_device()
+            peer = network.add_device()
+            network.set_link(device.name, peer.name, True)
+            network.wait_ready()
+            self.assertTrue(wait_for(lambda: device.sent["audio"] > 0, 5))
+            self.assertTrue(wait_for(lambda: device.audio_from.get(peer.mac_hex, {}).get("packets", 0) > 5, 5))
+            self.assertTrue(wait_for(lambda: device.audio_out_bytes > 0, 5))
+            for _ in range(4):
+                network.press_encoder_button(device.name)
+                time.sleep(0.13)
+            self.assertTrue(wait_for(lambda: any(
+                line.startswith("Dashboard enabled: IC_" + device.mac_hex)
+                for line in device.logs), 3))
+            sent = device.sent["audio"]
+            received = device.audio_from[peer.mac_hex]["packets"]
+            played = device.audio_out_bytes
+            network.beep(peer.name)
+            self.assertTrue(wait_for(lambda: device.sent["audio"] > sent, 3))
+            self.assertTrue(wait_for(lambda: device.audio_from[peer.mac_hex]["packets"] > received, 3))
+            self.assertTrue(wait_for(lambda: device.audio_out_bytes > played, 3))
+            time.sleep(0.7)
+            for _ in range(4):
+                network.press_encoder_button(device.name)
+                time.sleep(0.13)
+            self.assertTrue(wait_for(lambda: "Dashboard disabled" in device.logs, 3))
+            sent = device.sent["audio"]
+            received = device.audio_from[peer.mac_hex]["packets"]
+            played = device.audio_out_bytes
+            network.beep(peer.name)
+            self.assertTrue(wait_for(lambda: device.sent["audio"] > sent, 3))
+            self.assertTrue(wait_for(lambda: device.audio_from[peer.mac_hex]["packets"] > received, 3))
+            self.assertTrue(wait_for(lambda: device.audio_out_bytes > played, 3))
+        finally:
+            network.close()
+
+    def test_topology_snapshot_tracks_direct_and_advertised_links(self):
+        network = MeshNetwork()
+        try:
+            first, second, third = (network.add_device() for _ in range(3))
+            network.set_link(first.name, second.name, True)
+            network.set_link(second.name, third.name, True)
+            network.wait_ready()
+            self.assertTrue(wait_for(lambda: first.topology.get(second.mac_hex, (False, []))[0], 8))
+            self.assertTrue(wait_for(lambda: third.mac_hex in first.topology.get(second.mac_hex, (False, []))[1], 15))
+            self.assertTrue(wait_for(lambda: third.mac_hex in first.topology, 15))
+            self.assertFalse(first.topology[third.mac_hex][0])
+            network.set_link(first.name, second.name, False)
+            self.assertTrue(wait_for(lambda: not first.topology.get(second.mac_hex, (True, []))[0], 6))
+        finally:
+            network.close()
+
+    def test_decoder_initialization_failure_retries_and_recovers(self):
+        network = MeshNetwork()
+        try:
+            device, peer = network.add_device(), network.add_device()
+            network.wait_ready()
+            device.send("DECODER_FAIL 1")
+            time.sleep(0.1)
+            network.set_link(device.name, peer.name, True)
+            self.assertTrue(wait_for(lambda: any(
+                "Opus decoder initialization failed" in line for line in device.logs), 8))
+            time.sleep(2.2)
+            failures = [line for line in device.logs if "Opus decoder initialization failed" in line]
+            self.assertLessEqual(len(failures), 4, failures)
+            played = device.audio_out_bytes
+            device.send("DECODER_FAIL 0")
+            time.sleep(1.1)
+            network.beep(peer.name)
+            self.assertTrue(wait_for(lambda: device.audio_out_bytes > played, 5))
+        finally:
+            network.close()
+
     def test_battery_refresh_success_then_failure_uses_latest_value(self):
         root = host_build.PROJECT_ROOT
         host = host_build.HOST_DIR
