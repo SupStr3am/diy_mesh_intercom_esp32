@@ -27,8 +27,8 @@ h1{font-size:clamp(1.7rem,7vw,2.4rem);letter-spacing:-.04em;margin:8px 0 5px}
 .value{font-size:2rem;font-weight:700;letter-spacing:-.04em;margin:14px 0 4px}
 .small-value{font-size:1.2rem;overflow-wrap:anywhere;letter-spacing:0}
 .unit{font-size:.85rem;font-weight:500;letter-spacing:0;color:#a7a9ae}
-.meter{height:5px;background:#3a3d40;border-radius:6px;overflow:hidden;margin-top:16px}
-.meter span{display:block;height:100%;width:0;background:#ddd;border-radius:6px;transition:width .25s}
+.volume-slider{display:block;width:100%;margin:16px 0 0;accent-color:#9fe5ba;cursor:pointer}
+.volume-status{min-height:1.5em;margin-top:8px}
 .row{display:flex;justify-content:space-between;gap:16px;align-items:center}
 .row+.row{border-top:1px solid #303236;margin-top:16px;padding-top:16px}
 .reading{font-size:.95rem;font-weight:600;text-align:right;overflow-wrap:anywhere}
@@ -45,11 +45,11 @@ footer{color:#85898e;font-size:.75rem;line-height:1.6;margin-top:24px}
 </head>
 <body><main>
 <header><div><div class="eyebrow">DIY intercom</div><h1>Device status</h1>
-<div class="sub">Read-only local dashboard</div></div>
+<div class="sub">Local device controls &amp; status</div></div>
 <div id="connection" class="badge"><span class="dot"></span>Connecting</div></header>
 <div class="grid">
-<section class="card"><div class="label">Output volume</div><div class="value"><span id="output">--</span> <span class="unit" id="outputMax"></span></div><div class="meter"><span id="outputBar"></span></div></section>
-<section class="card"><div class="label">Microphone gain</div><div class="value"><span id="mic">--</span> <span class="unit" id="micMax"></span></div><div class="meter"><span id="micBar"></span></div></section>
+<section class="card"><div class="label">Output volume</div><div class="value"><span id="output">--</span> <span class="unit" id="outputMax"></span></div><input id="outputSlider" class="volume-slider" type="range" min="1" max="50" step="1" value="25" aria-label="Output volume"><div class="note volume-status" id="outputStatus" role="status" aria-live="polite"></div></section>
+<section class="card"><div class="label">Microphone gain</div><div class="value"><span id="mic">--</span> <span class="unit" id="micMax"></span></div><input id="micSlider" class="volume-slider" type="range" min="1" max="50" step="1" value="25" aria-label="Microphone gain"><div class="note volume-status" id="micStatus" role="status" aria-live="polite"></div></section>
 <section class="card"><div class="label">Microphone</div><div id="mute" class="value small-value">--</div><div class="note">Physical mute switch</div></section>
 <section class="card"><div class="label">Battery</div><div id="battery" class="value">--</div><div id="batteryAge" class="note">Waiting for reading</div></section>
 <section class="card wide"><div class="row"><span class="label">Device MAC</span><span class="reading" id="mac">--</span></div>
@@ -58,14 +58,32 @@ footer{color:#85898e;font-size:.75rem;line-height:1.6;margin-top:24px}
 <section class="card wide"><div class="row"><span class="label">Mesh topology</span><span class="reading" id="mapCount">--</span></div>
 <div class="map-scroll"><svg id="map" role="img" aria-label="Known mesh nodes and their direct links"></svg></div>
 <div class="note" id="mapNote">Loading topology...</div></section>
-</div><footer>Battery is the last successful reading, not necessarily live. This open network has no internet connection. Four encoder presses turn the dashboard off.</footer>
+</div><footer>Battery is the last successful reading, not necessarily live. This network has no internet connection. Four encoder presses turn the dashboard off.</footer>
 </main>
 <script>
 const $=id=>document.getElementById(id);
 function duration(seconds){const h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),s=seconds%60;return h?h+"h "+m+"m":m?m+"m "+s+"s":s+"s"}
 let localMac="";
+const lastVolumes={output:null,mic:null};
 const ns="http://www.w3.org/2000/svg";
 function svgElement(name,attrs){const element=document.createElementNS(ns,name);for(const [key,value] of Object.entries(attrs))element.setAttribute(key,value);return element}
+async function submitVolume(kind){
+ const slider=$(kind+"Slider"),status=$(kind+"Status"),value=Number(slider.value);
+ status.textContent="Saving...";
+ try{
+  const response=await fetch("/api/volume",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:kind+"="+value});
+  if(!response.ok)throw new Error("volume");
+  lastVolumes[kind]=value;status.textContent="Updated";
+ }catch(e){
+  status.textContent="Update failed";
+  if(lastVolumes[kind]!==null){slider.value=lastVolumes[kind];$(kind).textContent=lastVolumes[kind]}
+ }
+}
+for(const kind of ["output","mic"]){
+ const slider=$(kind+"Slider");
+ slider.addEventListener("input",()=>{$(kind).textContent=slider.value;$(kind+"Status").textContent=""});
+ slider.addEventListener("change",()=>submitVolume(kind));
+}
 function drawTopology(data){
  if(!localMac)return;
  const ids=new Set([localMac]),edges=new Map();
@@ -107,9 +125,14 @@ async function refresh(){
   const response=await fetch("/api/status",{cache:"no-store"});
   if(!response.ok)throw new Error("status");
   const d=await response.json();
-  $("output").textContent=d.output; $("mic").textContent=d.mic;
   $("outputMax").textContent="/ "+d.maxVolume; $("micMax").textContent="/ "+d.maxVolume;
-  $("outputBar").style.width=(100*d.output/d.maxVolume)+"%"; $("micBar").style.width=(100*d.mic/d.maxVolume)+"%";
+  for(const kind of ["output","mic"]){
+   const slider=$(kind+"Slider");
+   slider.min=d.minVolume; slider.max=d.maxVolume;
+   lastVolumes[kind]=d[kind];
+   if(document.activeElement!==slider)slider.value=d[kind];
+   $(kind).textContent=slider.value;
+  }
   $("mute").textContent=d.muted?"Muted":"Live"; $("mute").className="value small-value "+(d.muted?"red":"green");
   $("battery").textContent=d.battery<0?"--":d.battery+"%";
   $("batteryAge").textContent=d.battery<0?"Reading unavailable":"Last read "+duration(d.batteryAge)+" ago";

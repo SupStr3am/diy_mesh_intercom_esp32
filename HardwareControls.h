@@ -28,6 +28,11 @@ class HardwareControls {
         int ledLevels[3] = {0, 0, 0};
         Preferences preferences;
         bool preferencesOpen = false;
+        portMUX_TYPE webVolumeMux = portMUX_INITIALIZER_UNLOCKED;
+        bool webOutputVolumePending = false;
+        bool webMicVolumePending = false;
+        int webOutputVolume = DEFAULT_VOLUME;
+        int webMicVolume = DEFAULT_VOLUME;
         int pressCount = 0;
         unsigned long lastPressTime = 0;
 
@@ -47,6 +52,7 @@ class HardwareControls {
         void updateEncoderButton();
         void updateMuteButton();
         void updateLeds();
+        void applyPendingWebVolumeChanges();
         void setLeds(int led1, int led2, int led3);
         void writeLeds(int led1, int led2, int led3);
         void ledsTurnOff();
@@ -60,6 +66,8 @@ class HardwareControls {
         void showBattery();
         bool takeWebToggleRequest();
         void flashWebEnabled();
+        bool requestOutputVolumeFromWeb(int volume);
+        bool requestMicVolumeFromWeb(int volume);
 
         int getOutputVolume() const { return outVolume; }
         int getMicVolume() const { return micVolume; }

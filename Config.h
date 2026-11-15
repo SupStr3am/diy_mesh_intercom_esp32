@@ -46,6 +46,9 @@ static constexpr float BATTERY_DIVIDER_R2_OHMS = 10000.0f;
 static constexpr float BATTERY_MAX_VOLTAGE = 4.15f;
 static constexpr float BATTERY_MIN_VOLTAGE = 3.40f;
 
+// Empty enables an open dashboard; otherwise use 8-63 printable ASCII characters.
+static constexpr char DASHBOARD_AP_PASSWORD[] = "sup.stream";
+
 // ============================================================
 // AUDIO CONFIGURATION
 // ============================================================
@@ -84,7 +87,7 @@ typedef struct {
 static constexpr uint8_t BROADCAST_MAC[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 static constexpr uint8_t TTL = 5;
 extern mac_addr DEVICE_MAC; // Set to the device's actual MAC address at runtime (defined in MeshManager.cpp).
-static constexpr int MAX_LSA_PEERS = 8; // Max direct peers advertised per LSA message.
+static constexpr int MAX_LSA_PEERS = 40; // Max direct peers advertised per LSA message -> ESP-NOW Message Limit.
 static constexpr unsigned long DIRECT_PEER_TIMEOUT_MS = 2000;
 static constexpr unsigned long HEALTH_MESSAGE_INTERVAL_MS = 500;
 static constexpr unsigned long LSA_MESSAGE_INTERVAL_MS = 5000;

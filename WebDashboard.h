@@ -27,19 +27,21 @@ class WebDashboard {
         unsigned long lastDiagnosticTime = 0;
         uint8_t channel = 0;
         MeshManager* mesh = nullptr;
+        HardwareControls* controls = nullptr;
         uint32_t httpRequests = 0;
         uint32_t httpSendErrors = 0;
 
-        bool start(const HardwareControls& controls, MeshManager& manager);
+        bool start(HardwareControls& controls, MeshManager& manager);
         bool stop();
         void recordHttpRequest();
         void recordHttpError();
         static esp_err_t servePage(httpd_req_t* request);
         static esp_err_t serveStatus(httpd_req_t* request);
+        static esp_err_t serveVolume(httpd_req_t* request);
         static esp_err_t serveTopology(httpd_req_t* request);
 
     public:
-        bool toggle(const HardwareControls& controls, MeshManager& manager);
+        bool toggle(HardwareControls& controls, MeshManager& manager);
         bool isEnabled() const { return apEnabled && server != nullptr; }
         void update(const HardwareControls& controls);
 };

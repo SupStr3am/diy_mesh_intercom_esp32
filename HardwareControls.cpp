@@ -90,10 +90,70 @@ void HardwareControls::enterMode(DisplayMode mode) {
 }
 
 void HardwareControls::update() {
+    applyPendingWebVolumeChanges();
     updateEncoder();
     updateEncoderButton();
     updateMuteButton();
     updateLeds();
+}
+
+bool HardwareControls::requestOutputVolumeFromWeb(int volume) {
+    if (volume < MIN_VOLUME || volume > MAX_VOLUME) {
+        return false;
+    }
+
+    portENTER_CRITICAL(&webVolumeMux);
+    webOutputVolume = volume;
+    webOutputVolumePending = true;
+    portEXIT_CRITICAL(&webVolumeMux);
+    return true;
+}
+
+bool HardwareControls::requestMicVolumeFromWeb(int volume) {
+    if (volume < MIN_VOLUME || volume > MAX_VOLUME) {
+        return false;
+    }
+
+    portENTER_CRITICAL(&webVolumeMux);
+    webMicVolume = volume;
+    webMicVolumePending = true;
+    portEXIT_CRITICAL(&webVolumeMux);
+    return true;
+}
+
+void HardwareControls::applyPendingWebVolumeChanges() {
+    bool outputPending;
+    bool micPending;
+    int outputVolume;
+    int newMicVolume;
+
+    portENTER_CRITICAL(&webVolumeMux);
+    outputPending = webOutputVolumePending;
+    micPending = webMicVolumePending;
+    outputVolume = webOutputVolume;
+    newMicVolume = webMicVolume;
+    webOutputVolumePending = false;
+    webMicVolumePending = false;
+    portEXIT_CRITICAL(&webVolumeMux);
+
+    bool changed = false;
+    if (outputPending && outVolume != outputVolume) {
+        outVolume = outputVolume;
+        if (displayMode == DisplayMode::OutputVolume) {
+            showVolumeOnLeds(outVolume, false);
+        }
+        changed = true;
+    }
+    if (micPending && micVolume != newMicVolume) {
+        micVolume = newMicVolume;
+        if (displayMode == DisplayMode::MicVolume) {
+            showVolumeOnLeds(micVolume, true);
+        }
+        changed = true;
+    }
+    if (changed) {
+        saveVolumes();
+    }
 }
 
 void HardwareControls::updateEncoder() {

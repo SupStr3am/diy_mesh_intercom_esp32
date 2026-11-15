@@ -9,12 +9,26 @@
 extern TaskHandle_t g_audioTaskHandle;
 extern TaskHandle_t g_audioRxTaskHandle;
 
-bool WebDashboard::toggle(const HardwareControls& controls, MeshManager& manager) {
+bool WebDashboard::toggle(HardwareControls& controls, MeshManager& manager) {
     return (apEnabled || server != nullptr) ? stop() : start(controls, manager);
 }
 
-bool WebDashboard::start(const HardwareControls& controls, MeshManager& manager) {
+bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
+    const size_t passwordLength = strlen(DASHBOARD_AP_PASSWORD);
+    if (passwordLength != 0 && (passwordLength < 8 || passwordLength > 63)) {
+        Serial.println("Dashboard: DASHBOARD_AP_PASSWORD must be empty or 8-63 printable ASCII characters");
+        return false;
+    }
+    for (size_t i = 0; i < passwordLength; ++i) {
+        const unsigned char character = static_cast<unsigned char>(DASHBOARD_AP_PASSWORD[i]);
+        if (character < 0x20 || character > 0x7e) {
+            Serial.println("Dashboard: DASHBOARD_AP_PASSWORD must contain only printable ASCII characters");
+            return false;
+        }
+    }
+
     mesh = &manager;
+    this->controls = &controls;
     Serial.printf("Dashboard before AP: heap_free=%u heap_largest=%u\n",
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
@@ -29,13 +43,16 @@ bool WebDashboard::start(const HardwareControls& controls, MeshManager& manager)
     snprintf(ssid, sizeof(ssid), "IC_%02X%02X%02X%02X%02X%02X",
              DEVICE_MAC.bytes[0], DEVICE_MAC.bytes[1], DEVICE_MAC.bytes[2],
              DEVICE_MAC.bytes[3], DEVICE_MAC.bytes[4], DEVICE_MAC.bytes[5]);
-    if (!WiFi.softAP(ssid, nullptr, channel, 0, 1)) {
+    if (!WiFi.softAP(ssid, passwordLength == 0 ? nullptr : DASHBOARD_AP_PASSWORD, channel, 0, 1)) {
         Serial.println("Dashboard: access point failed to start");
         apEnabled = true;
         stop();
         return false;
     }
     apEnabled = true;
+    if (passwordLength == 0) {
+        Serial.println("Dashboard: warning: access point is open (no password)");
+    }
 
     uint8_t activeChannel;
     err = esp_wifi_get_channel(&activeChannel, &secondary);
@@ -79,9 +96,15 @@ bool WebDashboard::start(const HardwareControls& controls, MeshManager& manager)
     topology.method = HTTP_GET;
     topology.handler = serveTopology;
     topology.user_ctx = this;
+    httpd_uri_t volume = {};
+    volume.uri = "/api/volume";
+    volume.method = HTTP_POST;
+    volume.handler = serveVolume;
+    volume.user_ctx = this;
     err = httpd_register_uri_handler(server, &page);
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &status);
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &topology);
+    if (err == ESP_OK) err = httpd_register_uri_handler(server, &volume);
     if (err != ESP_OK) {
         Serial.printf("Dashboard: HTTP route registration failed: %d\n", (int)err);
         stop();
@@ -193,8 +216,8 @@ esp_err_t WebDashboard::serveStatus(httpd_req_t* request) {
     char json[256];
     const int length = snprintf(json, sizeof(json),
         "{\"mac\":\"%s\",\"channel\":%u,\"output\":%d,\"mic\":%d,"
-        "\"maxVolume\":%d,\"muted\":%s,\"battery\":%d,\"batteryAge\":%lu,\"uptime\":%lu}",
-        current.mac, current.channel, current.outputVolume, current.micVolume, MAX_VOLUME,
+        "\"minVolume\":%d,\"maxVolume\":%d,\"muted\":%s,\"battery\":%d,\"batteryAge\":%lu,\"uptime\":%lu}",
+        current.mac, current.channel, current.outputVolume, current.micVolume, MIN_VOLUME, MAX_VOLUME,
         current.muted ? "true" : "false", current.batteryPercentage,
         (unsigned long)current.batteryAgeSeconds, (unsigned long)current.uptimeSeconds);
     if (length < 0 || static_cast<size_t>(length) >= sizeof(json)) {
@@ -209,10 +232,73 @@ esp_err_t WebDashboard::serveStatus(httpd_req_t* request) {
     return err;
 }
 
+esp_err_t WebDashboard::serveVolume(httpd_req_t* request) {
+    WebDashboard* dashboard = static_cast<WebDashboard*>(request->user_ctx);
+    dashboard->recordHttpRequest();
+
+    constexpr size_t BODY_CAPACITY = 16;
+    if (dashboard->controls == nullptr || request->content_len == 0 ||
+        request->content_len >= BODY_CAPACITY) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid volume update");
+    }
+
+    char body[BODY_CAPACITY];
+    size_t received = 0;
+    while (received < request->content_len) {
+        const int result = httpd_req_recv(
+            request, body + received, request->content_len - received);
+        if (result <= 0) {
+            return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Incomplete volume update");
+        }
+        received += static_cast<size_t>(result);
+    }
+    body[received] = '\0';
+
+    bool isOutput;
+    size_t valueOffset;
+    if (received >= 7 && memcmp(body, "output=", 7) == 0) {
+        isOutput = true;
+        valueOffset = 7;
+    } else if (received >= 4 && memcmp(body, "mic=", 4) == 0) {
+        isOutput = false;
+        valueOffset = 4;
+    } else {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Expected output or mic volume");
+    }
+
+    const size_t digitCount = received - valueOffset;
+    if (digitCount == 0 || digitCount > 2) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid volume value");
+    }
+    int volume = 0;
+    for (size_t i = valueOffset; i < received; ++i) {
+        if (body[i] < '0' || body[i] > '9') {
+            return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid volume value");
+        }
+        volume = volume * 10 + (body[i] - '0');
+    }
+    if (volume < MIN_VOLUME || volume > MAX_VOLUME) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Volume out of range");
+    }
+
+    const bool accepted = isOutput
+        ? dashboard->controls->requestOutputVolumeFromWeb(volume)
+        : dashboard->controls->requestMicVolumeFromWeb(volume);
+    if (!accepted) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Volume update rejected");
+    }
+
+    httpd_resp_set_type(request, "text/plain");
+    const esp_err_t err = httpd_resp_send(request, "OK", HTTPD_RESP_USE_STRLEN);
+    if (err != ESP_OK) dashboard->recordHttpError();
+    return err;
+}
+
 esp_err_t WebDashboard::serveTopology(httpd_req_t* request) {
     WebDashboard* dashboard = static_cast<WebDashboard*>(request->user_ctx);
     dashboard->recordHttpRequest();
-    TopologySnapshot topology;
+    // The HTTP server handles requests in one task; keep this large snapshot off its stack.
+    static TopologySnapshot topology;
     dashboard->mesh->getTopologySnapshot(topology);
     httpd_resp_set_type(request, "application/json");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
