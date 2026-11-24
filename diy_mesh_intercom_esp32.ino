@@ -139,7 +139,7 @@ void loop() {
     
     if (millis() - lastLSAMessageTime >= LSA_MESSAGE_INTERVAL_MS) {
         lastLSAMessageTime = millis();
-        meshManager.sendLSAMessage();
+        meshManager.sendLSAMessage(hardwareControls);
     }
 
     if (millis() - lastDirectPeerMaintenanceTime >= DIRECT_PEER_MAINTENANCE_INTERVAL_MS) {

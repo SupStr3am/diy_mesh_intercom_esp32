@@ -1,5 +1,7 @@
 #include "WebDashboard.h"
 #include "DashboardPage.h"
+#include "DashboardPageCompressed.h"
+#include "DashboardEncoding.h"
 #include "Config.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -8,6 +10,23 @@
 
 extern TaskHandle_t g_audioTaskHandle;
 extern TaskHandle_t g_audioRxTaskHandle;
+
+constexpr uint32_t dashboardPageHash() {
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < sizeof(DASHBOARD_PAGE) - 1; ++i) {
+        hash = (hash ^ static_cast<uint8_t>(DASHBOARD_PAGE[i])) * 16777619u;
+    }
+    return hash;
+}
+
+static_assert(dashboardPageHash() == DASHBOARD_PAGE_HASH,
+              "Dashboard HTML changed; run node tools/generate-dashboard.cjs");
+
+static void logDashboardHeap(const char* stage) {
+    Serial.printf("Dashboard %s: heap_free=%u heap_largest=%u\n", stage,
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+}
 
 bool WebDashboard::toggle(HardwareControls& controls, MeshManager& manager) {
     return (apEnabled || server != nullptr) ? stop() : start(controls, manager);
@@ -29,9 +48,7 @@ bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
 
     mesh = &manager;
     this->controls = &controls;
-    Serial.printf("Dashboard before AP: heap_free=%u heap_largest=%u\n",
-                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
-                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    logDashboardHeap("before AP");
     wifi_second_chan_t secondary;
     esp_err_t err = esp_wifi_get_channel(&channel, &secondary);
     if (err != ESP_OK) {
@@ -45,11 +62,13 @@ bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
              DEVICE_MAC.bytes[3], DEVICE_MAC.bytes[4], DEVICE_MAC.bytes[5]);
     if (!WiFi.softAP(ssid, passwordLength == 0 ? nullptr : DASHBOARD_AP_PASSWORD, channel, 0, 1)) {
         Serial.println("Dashboard: access point failed to start");
+        logDashboardHeap("AP start failed");
         apEnabled = true;
         stop();
         return false;
     }
     apEnabled = true;
+    logDashboardHeap("after AP");
     if (passwordLength == 0) {
         Serial.println("Dashboard: warning: access point is open (no password)");
     }
@@ -80,11 +99,11 @@ bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
     config.stack_size = 4096;
     config.max_open_sockets = 4;
     config.recv_wait_timeout = 2;
-    config.send_wait_timeout = 2;
     config.uri_match_fn = httpd_uri_match_wildcard;
     err = httpd_start(&server, &config);
     if (err != ESP_OK) {
         Serial.printf("Dashboard: HTTP server failed to start: %d\n", (int)err);
+        logDashboardHeap("HTTP start failed");
         server = nullptr;
         stop();
         return false;
@@ -122,15 +141,18 @@ bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &captivePortal);
     if (err != ESP_OK) {
         Serial.printf("Dashboard: HTTP route registration failed: %d\n", (int)err);
+        logDashboardHeap("HTTP route registration failed");
         stop();
         return false;
     }
     if (!dnsServer.start(53, "*", apIp)) {
         Serial.println("Dashboard: captive portal DNS server failed to start");
+        logDashboardHeap("DNS start failed");
         stop();
         return false;
     }
     dnsRunning = true;
+    logDashboardHeap("ready");
     Serial.printf("Dashboard enabled: %s, http://%s/ (channel %u)\n",
                   ssid, WiFi.softAPIP().toString().c_str(), channel);
     lastDiagnosticTime = millis();
@@ -216,19 +238,37 @@ void WebDashboard::recordHttpRequest() {
     portEXIT_CRITICAL(&snapshotMux);
 }
 
-void WebDashboard::recordHttpError() {
+void WebDashboard::recordHttpError(const char* operation, esp_err_t error) {
     portENTER_CRITICAL(&snapshotMux);
     ++httpSendErrors;
     portEXIT_CRITICAL(&snapshotMux);
+    Serial.printf("Dashboard: %s failed: %d\n", operation, (int)error);
+    logDashboardHeap("HTTP failure");
 }
 
 esp_err_t WebDashboard::servePage(httpd_req_t* request) {
     WebDashboard* dashboard = static_cast<WebDashboard*>(request->user_ctx);
     dashboard->recordHttpRequest();
-    httpd_resp_set_type(request, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-    const esp_err_t err = httpd_resp_send(request, DASHBOARD_PAGE, sizeof(DASHBOARD_PAGE) - 1);
-    if (err != ESP_OK) dashboard->recordHttpError();
+    char encoding[128];
+    bool gzip = false;
+    const size_t encodingLength = httpd_req_get_hdr_value_len(request, "Accept-Encoding");
+    if (encodingLength > 0 && encodingLength < sizeof(encoding)) {
+        const esp_err_t headerErr = httpd_req_get_hdr_value_str(request, "Accept-Encoding", encoding, sizeof(encoding));
+        if (headerErr == ESP_OK) gzip = acceptsGzip(encoding);
+        else Serial.printf("Dashboard: Accept-Encoding read failed: %d\n", (int)headerErr);
+    }
+    esp_err_t err = httpd_resp_set_type(request, "text/html; charset=utf-8");
+    if (err == ESP_OK) err = httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    if (err == ESP_OK) err = httpd_resp_set_hdr(request, "Vary", "Accept-Encoding");
+    if (err == ESP_OK && gzip) err = httpd_resp_set_hdr(request, "Content-Encoding", "gzip");
+    if (err == ESP_OK) {
+        err = gzip
+            ? httpd_resp_send(request, reinterpret_cast<const char*>(DASHBOARD_PAGE_GZIP), sizeof(DASHBOARD_PAGE_GZIP))
+            : httpd_resp_send(request, DASHBOARD_PAGE, sizeof(DASHBOARD_PAGE) - 1);
+    }
+    if (err != ESP_OK) {
+        dashboard->recordHttpError("page response", err);
+    }
     return err;
 }
 
@@ -239,7 +279,7 @@ esp_err_t WebDashboard::redirectToPortal(httpd_req_t* request) {
     if (err == ESP_OK) err = httpd_resp_set_hdr(request, "Location", dashboard->portalUrl);
     if (err == ESP_OK) err = httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     if (err == ESP_OK) err = httpd_resp_send(request, nullptr, 0);
-    if (err != ESP_OK) dashboard->recordHttpError();
+    if (err != ESP_OK) dashboard->recordHttpError("portal redirect", err);
     return err;
 }
 
@@ -265,7 +305,7 @@ esp_err_t WebDashboard::serveStatus(httpd_req_t* request) {
     httpd_resp_set_type(request, "application/json");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     const esp_err_t err = httpd_resp_send(request, json, length);
-    if (err != ESP_OK) dashboard->recordHttpError();
+    if (err != ESP_OK) dashboard->recordHttpError("status response", err);
     return err;
 }
 
@@ -327,49 +367,70 @@ esp_err_t WebDashboard::serveVolume(httpd_req_t* request) {
 
     httpd_resp_set_type(request, "text/plain");
     const esp_err_t err = httpd_resp_send(request, "OK", HTTPD_RESP_USE_STRLEN);
-    if (err != ESP_OK) dashboard->recordHttpError();
+    if (err != ESP_OK) dashboard->recordHttpError("volume response", err);
     return err;
 }
 
 esp_err_t WebDashboard::serveTopology(httpd_req_t* request) {
     WebDashboard* dashboard = static_cast<WebDashboard*>(request->user_ctx);
     dashboard->recordHttpRequest();
-    // The HTTP server handles requests in one task; keep this large snapshot off its stack.
-    static TopologySnapshot topology;
-    dashboard->mesh->getTopologySnapshot(topology);
+    // Keep only an index and one node on the HTTP stack; never hold the mesh lock while sending.
+    TopologyIndex topology;
+    dashboard->mesh->getTopologyIndex(topology);
     httpd_resp_set_type(request, "application/json");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-    if (httpd_resp_send_chunk(request, "{\"nodes\":[", HTTPD_RESP_USE_STRLEN) != ESP_OK) {
-        dashboard->recordHttpError();
+    char header[96];
+    snprintf(header, sizeof(header), "{\"incomplete\":%s,\"staleAfter\":%lu,\"nodes\":[",
+             topology.incomplete ? "true" : "false", LSA_STATUS_STALE_MS / 1000);
+    esp_err_t err = httpd_resp_send_chunk(request, header, HTTPD_RESP_USE_STRLEN);
+    if (err != ESP_OK) {
+        dashboard->recordHttpError("topology response", err);
         return ESP_FAIL;
     }
+    bool first = true;
     for (int i = 0; i < topology.count; ++i) {
-        const TopologyNode& node = topology.nodes[i];
-        char buffer[96];
+        TopologyNode node;
+        if (!dashboard->mesh->getTopologyNode(topology.nodes[i], node)) continue;
+        const unsigned long now = millis();
+        char buffer[192];
         snprintf(buffer, sizeof(buffer),
                  "%s{\"mac\":\"%02X:%02X:%02X:%02X:%02X:%02X\",\"direct\":%s,\"neighbors\":[",
-                 i ? "," : "", node.mac.bytes[0], node.mac.bytes[1], node.mac.bytes[2],
+                 first ? "" : ",", node.mac.bytes[0], node.mac.bytes[1], node.mac.bytes[2],
                  node.mac.bytes[3], node.mac.bytes[4], node.mac.bytes[5], node.direct ? "true" : "false");
-        if (httpd_resp_send_chunk(request, buffer, HTTPD_RESP_USE_STRLEN) != ESP_OK) {
-            dashboard->recordHttpError();
+        first = false;
+        err = httpd_resp_send_chunk(request, buffer, HTTPD_RESP_USE_STRLEN);
+        if (err != ESP_OK) {
+            dashboard->recordHttpError("topology response", err);
             return ESP_FAIL;
         }
         for (int j = 0; j < node.neighborCount; ++j) {
             const uint8_t* mac = node.neighbors[j].bytes;
             snprintf(buffer, sizeof(buffer), "%s\"%02X:%02X:%02X:%02X:%02X:%02X\"",
                      j ? "," : "", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-            if (httpd_resp_send_chunk(request, buffer, HTTPD_RESP_USE_STRLEN) != ESP_OK) {
-                dashboard->recordHttpError();
+            err = httpd_resp_send_chunk(request, buffer, HTTPD_RESP_USE_STRLEN);
+            if (err != ESP_OK) {
+                dashboard->recordHttpError("topology response", err);
                 return ESP_FAIL;
             }
         }
-        if (httpd_resp_send_chunk(request, "]}", HTTPD_RESP_USE_STRLEN) != ESP_OK) {
-            dashboard->recordHttpError();
+        if (node.hasStatus) {
+            snprintf(buffer, sizeof(buffer),
+                     "],\"age\":%lu,\"battery\":%d,\"output\":%u,\"mic\":%u,\"muted\":%s}",
+                     (now - node.lastLSATimestamp) / 1000, (int)node.battery,
+                     (unsigned)node.outputVolume, (unsigned)node.micVolume,
+                     node.muted ? "true" : "false");
+        } else {
+            snprintf(buffer, sizeof(buffer),
+                     "],\"age\":null,\"battery\":null,\"output\":null,\"mic\":null,\"muted\":null}");
+        }
+        err = httpd_resp_send_chunk(request, buffer, HTTPD_RESP_USE_STRLEN);
+        if (err != ESP_OK) {
+            dashboard->recordHttpError("topology response", err);
             return ESP_FAIL;
         }
     }
-    esp_err_t err = httpd_resp_send_chunk(request, "]}", HTTPD_RESP_USE_STRLEN);
+    err = httpd_resp_send_chunk(request, "]}", HTTPD_RESP_USE_STRLEN);
     if (err == ESP_OK) err = httpd_resp_send_chunk(request, nullptr, 0);
-    if (err != ESP_OK) dashboard->recordHttpError();
+    if (err != ESP_OK) dashboard->recordHttpError("topology response", err);
     return err;
 }

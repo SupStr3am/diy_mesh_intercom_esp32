@@ -1,5 +1,6 @@
 #include "MeshManager.h"
 #include "Peer.h"
+#include "HardwareControls.h"
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
@@ -15,26 +16,51 @@ mac_addr DEVICE_MAC;
 health_message MeshManager::healthMessage;
 lsa_message MeshManager::lsaMessage;
 portMUX_TYPE MeshManager::topologyMux = portMUX_INITIALIZER_UNLOCKED;
-TopologySnapshot MeshManager::topology = {};
+Peer* MeshManager::topologyNodes[MAX_TOPOLOGY_NODES] = {};
+int MeshManager::topologyCount = 0;
+bool MeshManager::topologyIncomplete = false;
 MeshDiagnostics MeshManager::diagnostics = {};
 
-void MeshManager::updateTopologyLocked(const Peer& peer) {
+void MeshManager::updateTopologyLocked(Peer& peer) {
     int index = 0;
-    while (index < topology.count && memcmp(topology.nodes[index].mac.bytes, peer.macAddress, 6) != 0) ++index;
-    if (index == topology.count && topology.count < MAX_TOPOLOGY_NODES) ++topology.count;
-    if (index < topology.count) {
-        TopologyNode& node = topology.nodes[index];
-        memcpy(node.mac.bytes, peer.macAddress, 6);
-        node.direct = peer.isDirect;
-        node.neighborCount = peer.directPeerCount;
-        memcpy(node.neighbors, peer.directPeers, node.neighborCount * sizeof(mac_addr));
+    while (index < topologyCount && topologyNodes[index] != &peer) ++index;
+    if (index == topologyCount) {
+        if (topologyCount < MAX_TOPOLOGY_NODES) topologyNodes[topologyCount++] = &peer;
+        else topologyIncomplete = true;
     }
 }
 
-void MeshManager::getTopologySnapshot(TopologySnapshot& out) {
+void MeshManager::getTopologyIndex(TopologyIndex& out) {
     portENTER_CRITICAL(&topologyMux);
-    out = topology;
+    out.count = topologyCount;
+    out.incomplete = topologyIncomplete;
+    for (int i = 0; i < topologyCount; ++i) {
+        memcpy(out.nodes[i].bytes, topologyNodes[i]->macAddress, sizeof(mac_addr));
+    }
     portEXIT_CRITICAL(&topologyMux);
+}
+
+bool MeshManager::getTopologyNode(const mac_addr& mac, TopologyNode& out) {
+    bool found = false;
+    portENTER_CRITICAL(&topologyMux);
+    for (int i = 0; i < topologyCount; ++i) {
+        const Peer& peer = *topologyNodes[i];
+        if (memcmp(peer.macAddress, mac.bytes, sizeof(mac_addr)) != 0) continue;
+        memcpy(out.mac.bytes, peer.macAddress, sizeof(mac_addr));
+        out.direct = peer.isDirect;
+        out.neighborCount = peer.directPeerCount;
+        memcpy(out.neighbors, peer.directPeers, out.neighborCount * sizeof(mac_addr));
+        out.hasStatus = peer.hasLSA;
+        out.lastLSATimestamp = peer.lastLSATimestamp;
+        out.battery = peer.battery;
+        out.outputVolume = peer.outputVolume;
+        out.micVolume = peer.micVolume;
+        out.muted = peer.muted;
+        found = true;
+        break;
+    }
+    portEXIT_CRITICAL(&topologyMux);
+    return found;
 }
 
 void MeshManager::getDiagnostics(MeshDiagnostics& out) {
@@ -77,20 +103,35 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
         if (memcmp(sourceMac.bytes, DEVICE_MAC.bytes, sizeof(sourceMac.bytes)) == 0) {
             return; // Our own LSA came back around.
         }
+        if (lsaMsg->battery < -1 || lsaMsg->battery > 100 ||
+            lsaMsg->output_volume < MIN_VOLUME || lsaMsg->output_volume > MAX_VOLUME ||
+            lsaMsg->mic_volume < MIN_VOLUME || lsaMsg->mic_volume > MAX_VOLUME ||
+            lsaMsg->muted > 1 || lsaMsg->peer_count > MAX_LSA_PEERS) {
+            Serial.println("Invalid LSA received");
+            return;
+        }
 
         Peer* peer = instance->addPeer(sourceMac, false);
         if (peer == nullptr) {
             return;
         }
 
-        // Sequence numbers wrap around, compare them as signed distance.
-        if ((int8_t)(lsaMsg->sequence - peer->lastLSASequence) <= 0) {
+        const unsigned long now = millis();
+        const int receivedCount = lsaMsg->peer_count;
+        portENTER_CRITICAL(&topologyMux);
+        const int8_t distance = (int8_t)(lsaMsg->sequence - peer->lastLSASequence);
+        if (peer->hasLSA && (distance == 0 ||
+            (distance < 0 && now - peer->lastLSATimestamp < LSA_STATUS_STALE_MS))) {
+            portEXIT_CRITICAL(&topologyMux);
             return;
         }
         peer->lastLSASequence = lsaMsg->sequence;
-
-        const int receivedCount = (lsaMsg->peer_count < MAX_LSA_PEERS) ? lsaMsg->peer_count : MAX_LSA_PEERS;
-        portENTER_CRITICAL(&topologyMux);
+        peer->lastLSATimestamp = now;
+        peer->hasLSA = true;
+        peer->battery = lsaMsg->battery;
+        peer->outputVolume = lsaMsg->output_volume;
+        peer->micVolume = lsaMsg->mic_volume;
+        peer->muted = lsaMsg->muted != 0;
         bool changed = (peer->directPeerCount != receivedCount) ||
             (memcmp(peer->directPeers, lsaMsg->direct_peers, receivedCount * sizeof(mac_addr)) != 0);
 
@@ -175,8 +216,12 @@ Peer* MeshManager::addPeer(mac_addr mac, bool direct) {
     peerInfo.channel = 0;
     peerInfo.encrypt = false;
 
-    if (esp_now_add_peer(&peerInfo) != ESP_OK) {
-        Serial.println("Failed to add peer.");
+    const esp_err_t addResult = esp_now_add_peer(&peerInfo);
+    if (addResult != ESP_OK) {
+        Serial.printf("Failed to add peer: %d\n", (int)addResult);
+        portENTER_CRITICAL(&topologyMux);
+        topologyIncomplete = true;
+        portEXIT_CRITICAL(&topologyMux);
         return nullptr;
     }
 
@@ -199,9 +244,9 @@ void MeshManager::removePeer(Peer* peer) {
             esp_now_del_peer(peer->macAddress);
             peers.remove(i);
             portENTER_CRITICAL(&topologyMux);
-            for (int j = 0; j < topology.count; ++j) {
-                if (memcmp(topology.nodes[j].mac.bytes, peer->macAddress, 6) == 0) {
-                    topology.nodes[j] = topology.nodes[--topology.count];
+            for (int j = 0; j < topologyCount; ++j) {
+                if (topologyNodes[j] == peer) {
+                    topologyNodes[j] = topologyNodes[--topologyCount];
                     break;
                 }
             }
@@ -251,12 +296,10 @@ void MeshManager::compileShortestNextHopPaths() {
         return;
     }
 
-    int* distances = new int[peerCount];
     Peer** previousHop = new Peer*[peerCount];
     bool* visited = new bool[peerCount];
 
     for (int i = 0; i < peerCount; ++i) {
-        distances[i] = 9999;
         previousHop[i] = nullptr;
         visited[i] = false;
     }
@@ -270,7 +313,6 @@ void MeshManager::compileShortestNextHopPaths() {
         }
 
         if (peer->isDirect) {
-            distances[i] = 1;
             visited[i] = true;
             queue.add(peer);
             memcpy(peer->nextHopTo, peer->macAddress, sizeof(peer->nextHopTo));
@@ -315,7 +357,6 @@ void MeshManager::compileShortestNextHopPaths() {
             }
 
             visited[neighborIndex] = true;
-            distances[neighborIndex] = distances[currentIndex] + 1;
             // Remember the first hop on the path, not just the previous node.
             previousHop[neighborIndex] = current->isDirect ? current : previousHop[currentIndex];
             queue.add(neighbor);
@@ -340,7 +381,6 @@ void MeshManager::compileShortestNextHopPaths() {
         }
     }
 
-    delete[] distances;
     delete[] previousHop;
     delete[] visited;
 }
@@ -414,8 +454,12 @@ void MeshManager::sendHealthMessage() {
     esp_now_send(BROADCAST_MAC, (uint8_t*)&healthMessage, sizeof(health_message));
 }
 
-void MeshManager::sendLSAMessage() {
+void MeshManager::sendLSAMessage(const HardwareControls& controls) {
     lsaMessage.sequence++;
+    lsaMessage.battery = static_cast<int8_t>(controls.getCachedBatteryPercentage());
+    lsaMessage.output_volume = static_cast<uint8_t>(controls.getOutputVolume());
+    lsaMessage.mic_volume = static_cast<uint8_t>(controls.getMicVolume());
+    lsaMessage.muted = controls.isMicMuted() ? 1 : 0;
     memset(lsaMessage.direct_peers, 0, sizeof(lsaMessage.direct_peers));
     lsaMessage.peer_count = (uint8_t)getDirectPeerMacs(lsaMessage.direct_peers, MAX_LSA_PEERS);
     esp_now_send(BROADCAST_MAC, (uint8_t*)&lsaMessage, sizeof(lsa_message));

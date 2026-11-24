@@ -1,0 +1,71 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+test("LSA status, forwarding, sequence recovery and incomplete discovery", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "intercom-mesh-test-"));
+  const headers = {
+    "Arduino.h": `#pragma once
+#include <cstdint>
+#include <cstddef>
+#include <cstring>
+using portMUX_TYPE = int;
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL(m) ((void)(m))
+#define portEXIT_CRITICAL(m) ((void)(m))
+unsigned long millis();
+struct SerialType { void println(const char*) {} template<class... T> void printf(const char*, T...) {} };
+extern SerialType Serial;`,
+    "Wire.h": "#pragma once",
+    "driver/i2s.h": "#pragma once\nusing i2s_port_t = int;\nconstexpr int I2S_NUM_0 = 0;",
+    "PCMFlowOpus.h": "#pragma once\nclass OpusDecoder {};",
+    "List.hpp": `#pragma once
+#include <vector>
+template<class T> class List {
+    std::vector<T> values;
+public:
+    int getSize() const { return static_cast<int>(values.size()); }
+    T get(int i) const { return values.at(i); }
+    void add(T v) { values.push_back(v); }
+    void remove(int i) { values.erase(values.begin() + i); }
+};`,
+    "esp_now.h": `#pragma once
+#include <cstdint>
+#include <cstddef>
+using esp_err_t = int;
+constexpr int ESP_OK = 0;
+struct esp_now_recv_info_t { const uint8_t* src_addr; };
+using esp_now_recv_cb_t = void (*)(const esp_now_recv_info_t*, const uint8_t*, int);
+struct esp_now_peer_info_t { uint8_t peer_addr[6]; int channel; bool encrypt; };
+esp_err_t esp_now_init();
+esp_err_t esp_now_register_recv_cb(esp_now_recv_cb_t);
+esp_err_t esp_now_add_peer(const esp_now_peer_info_t*);
+esp_err_t esp_now_del_peer(const uint8_t*);
+esp_err_t esp_now_send(const uint8_t*, const uint8_t*, size_t);`,
+    "WiFi.h": "#pragma once\nconstexpr int WIFI_STA = 1;\nstruct WiFiType { void mode(int) {} };\nextern WiFiType WiFi;",
+    "esp_wifi.h": "#pragma once\n#include <esp_now.h>\nconstexpr int WIFI_IF_STA = 0;\nesp_err_t esp_wifi_get_mac(int, uint8_t*);"
+  };
+  try {
+    for (const [name, content] of Object.entries(headers)) {
+      const file = path.join(dir, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+    }
+    const root = path.resolve(__dirname, "..");
+    const exe = path.join(dir, "mesh-status.exe");
+    const build = spawnSync("g++", ["-std=c++11", "-I", dir, "-I", root,
+      path.join(__dirname, "mesh_status.cpp"), "-o", exe], { encoding: "utf8" });
+    assert.equal(build.status, 0, build.stderr || build.error?.message);
+    const run = spawnSync(exe, [], { encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr || run.error?.message);
+    const overflow = spawnSync(exe, ["overflow"], { encoding: "utf8" });
+    assert.equal(overflow.status, 0, overflow.stderr || overflow.error?.message);
+    const routes = spawnSync(exe, ["routes"], { encoding: "utf8" });
+    assert.equal(routes.status, 0, routes.stderr || routes.error?.message);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,7 +1,7 @@
 #ifndef DASHBOARDPAGE_H
 #define DASHBOARDPAGE_H
 
-static const char DASHBOARD_PAGE[] = R"HTML(<!doctype html>
+static constexpr char DASHBOARD_PAGE[] = R"HTML(<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -12,6 +12,7 @@ static const char DASHBOARD_PAGE[] = R"HTML(<!doctype html>
 :root{color-scheme:dark;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 *{box-sizing:border-box}
 body{margin:0;background:#111214;color:#f5f5f5}
+[hidden]{display:none!important}
 main{max-width:620px;margin:auto;padding:28px 20px 48px}
 header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:28px}
 .eyebrow{font-size:.72rem;letter-spacing:.16em;font-weight:700;color:#9aa0a6;text-transform:uppercase}
@@ -33,6 +34,26 @@ h1{font-size:clamp(1.7rem,7vw,2.4rem);letter-spacing:-.04em;margin:8px 0 5px}
 .row+.row{border-top:1px solid #303236;margin-top:16px;padding-top:16px}
 .reading{font-size:.95rem;font-weight:600;text-align:right;overflow-wrap:anywhere}
 .green{color:#9fe5ba}.red{color:#ffb1a6}
+.header-actions{display:flex;flex-direction:column;align-items:flex-end;gap:12px}
+.view-switch{position:relative;display:grid;grid-template-columns:repeat(2,1fr);padding:3px;background:#25282a;border:1px solid #383b3e;border-radius:20px;font-size:.75rem;font-weight:600}
+.view-switch input{position:absolute;opacity:0;width:1px;height:1px}
+.view-switch label{position:relative;z-index:1;min-width:72px;padding:7px 10px;text-align:center;color:#a7a9ae;cursor:pointer}
+.view-switch input:checked+label{color:#f5f5f5}
+.view-switch input:focus-visible+label{outline:2px solid #9fe5ba;outline-offset:-2px;border-radius:16px}
+.switch-indicator{position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);border-radius:16px;background:#405e4c;transition:transform .2s}
+#networkViewTab:checked~.switch-indicator{transform:translateX(100%)}
+.network-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));margin-bottom:12px}
+#localView{margin-bottom:12px}
+.node-card .row+.row{margin-top:10px;padding-top:10px}
+.node-card .reading{font-size:.85rem}
+.node-heading{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:14px}
+.node-heading .label{font-size:.68rem;white-space:nowrap}
+.node-card .node-mac{font-size:.72rem;white-space:nowrap}
+.node-card .node-status{margin-bottom:14px}
+.volume-reading{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.volume-meter{width:60px;height:6px;overflow:hidden;border-radius:4px;background:#383b3e}
+.volume-fill{display:block;width:0;height:100%;background:#9fe5ba;border-radius:inherit}
+.network-note{margin:0 0 12px}
 .map-scroll{overflow:auto;margin:14px -8px 0}
 .map-scroll svg{display:block;width:100%;min-width:540px}
 .link{stroke:#65716c;stroke-width:2}.link.remote{stroke:#505257;stroke-dasharray:5 4}
@@ -40,14 +61,19 @@ h1{font-size:clamp(1.7rem,7vw,2.4rem);letter-spacing:-.04em;margin:8px 0 5px}
 .node-label{fill:#e2e4e6;font:600 11px system-ui,sans-serif;text-anchor:middle}
 .node-kind{fill:#9aa0a6;font:10px system-ui,sans-serif;text-anchor:middle}
 footer{color:#85898e;font-size:.75rem;line-height:1.6;margin-top:24px}
+@media(max-width:480px){header{display:grid;grid-template-columns:minmax(0,1fr) auto}.header-actions{display:contents}.view-switch{grid-column:1/-1;justify-self:end}}
 @media(max-width:340px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}.card{padding:16px}}
 </style>
 </head>
 <body><main>
-<header><div><div class="eyebrow">DIY intercom</div><h1>Device status</h1>
-<div class="sub">Local device controls &amp; status</div></div>
-<div id="connection" class="badge"><span class="dot"></span>Connecting</div></header>
-<div class="grid">
+<header><div><div class="eyebrow">DIY intercom</div><h1 id="pageTitle">Device status</h1>
+<div class="sub" id="pageSubtitle">Local device controls &amp; status</div></div>
+<div class="header-actions"><div id="connection" class="badge"><span class="dot"></span>Connecting</div>
+<div class="view-switch" role="group" aria-label="Dashboard view">
+<input id="localViewTab" type="radio" name="dashboardView" value="local" checked><label for="localViewTab">Local</label>
+<input id="networkViewTab" type="radio" name="dashboardView" value="network"><label for="networkViewTab">Network</label>
+<span class="switch-indicator" aria-hidden="true"></span></div></div></header>
+<div class="grid" id="localView">
 <section class="card"><div class="label">Output volume</div><div class="value"><span id="output">--</span> <span class="unit" id="outputMax"></span></div><input id="outputSlider" class="volume-slider" type="range" min="1" max="50" step="1" value="25" aria-label="Output volume"><div class="note volume-status" id="outputStatus" role="status" aria-live="polite"></div></section>
 <section class="card"><div class="label">Microphone gain</div><div class="value"><span id="mic">--</span> <span class="unit" id="micMax"></span></div><input id="micSlider" class="volume-slider" type="range" min="1" max="50" step="1" value="25" aria-label="Microphone gain"><div class="note volume-status" id="micStatus" role="status" aria-live="polite"></div></section>
 <section class="card"><div class="label">Microphone</div><div id="mute" class="value small-value">--</div><div class="note">Physical mute switch</div></section>
@@ -55,6 +81,12 @@ footer{color:#85898e;font-size:.75rem;line-height:1.6;margin-top:24px}
 <section class="card wide"><div class="row"><span class="label">Device MAC</span><span class="reading" id="mac">--</span></div>
 <div class="row"><span class="label">Wi-Fi channel</span><span class="reading" id="channel">--</span></div>
 <div class="row"><span class="label">Uptime</span><span class="reading" id="uptime">--</span></div></section>
+</div>
+<div id="networkView" hidden>
+<div class="note network-note" id="networkNote" role="status">Loading network status...</div>
+<div class="grid network-grid" id="networkGrid"></div>
+</div>
+<div class="grid">
 <section class="card wide"><div class="row"><span class="label">Mesh topology</span><span class="reading" id="mapCount">--</span></div>
 <div class="map-scroll"><svg id="map" role="img" aria-label="Known mesh nodes and their direct links"></svg></div>
 <div class="note" id="mapNote">Loading topology...</div></section>
@@ -64,9 +96,69 @@ footer{color:#85898e;font-size:.75rem;line-height:1.6;margin-top:24px}
 const $=id=>document.getElementById(id);
 function duration(seconds){const h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),s=seconds%60;return h?h+"h "+m+"m":m?m+"m "+s+"s":s+"s"}
 let localMac="";
+let localData=null,topologyData=null,topologyAt=0,localError=false,topologyError=false;
 const lastVolumes={output:null,mic:null};
 const ns="http://www.w3.org/2000/svg";
 function svgElement(name,attrs){const element=document.createElementNS(ns,name);for(const [key,value] of Object.entries(attrs))element.setAttribute(key,value);return element}
+for(const id of ["localViewTab","networkViewTab"])$(id).addEventListener("change",()=>{
+ const network=$("networkViewTab").checked;
+ $("localView").hidden=network;$("networkView").hidden=!network;
+ $("pageTitle").textContent=network?"Network status":"Device status";
+ $("pageSubtitle").textContent=network?"Read-only mesh device status":"Local device controls & status";
+ if(network)renderNetwork();
+});
+function cardElement(tag,className,text){
+ const element=document.createElement(tag);element.className=className;element.textContent=text;return element;
+}
+function renderNetwork(){
+ if(!$("networkViewTab").checked)return;
+ const grid=$("networkGrid");grid.replaceChildren();
+ const nodes=new Map();
+ if(topologyData){
+  for(const node of topologyData.nodes)nodes.set(node.mac,node);
+  for(const node of topologyData.nodes)for(const mac of node.neighbors)if(mac!==localMac&&!nodes.has(mac))nodes.set(mac,{mac,age:null});
+ }
+ if(localMac)nodes.delete(localMac);
+ const entries=[{...(localData||{}),mac:localMac||"--",self:true},...[...nodes.values()].sort((a,b)=>a.mac.localeCompare(b.mac))];
+ const elapsed=topologyData?Math.floor((performance.now()-topologyAt)/1000):0;
+ for(const node of entries){
+  const card=cardElement("section","card node-card","");
+  const heading=cardElement("div","node-heading","");
+  heading.append(cardElement("span","label",node.self?"THIS DEVICE":"MESH NODE"),cardElement("span","reading node-mac",node.mac));card.append(heading);
+  let state;
+  if(node.self)state=localError?"Local status unavailable; showing last known values":localData?"Local status":"Waiting for local status";
+  else if(node.age===null||node.age===undefined)state="Status unavailable";
+  else{
+   const age=node.age+elapsed,stale=age>=topologyData.staleAfter;
+   state=(topologyError?"Updates unavailable; ":stale?"Stale; ":"Updated ")+(topologyError||stale?"last update ":"")+duration(age)+" ago";
+  }
+  card.append(cardElement("div","note node-status",state));
+  const rows=[
+   ["Battery",node.battery==null||node.battery<0?"--":node.battery+"%",null],
+   ["Output volume",node.output==null?"--":String(node.output),node.output],
+   ["Microphone gain",node.mic==null?"--":String(node.mic),node.mic],
+   ["Microphone",node.muted==null?"--":node.muted?"Muted":"Live",null]
+  ];
+  for(const [label,value,volume] of rows){
+   const row=cardElement("div","row","");
+   const reading=cardElement("span","reading"+(label==="Microphone"&&node.muted!=null?(node.muted?" red":" green"):""),value);
+   row.append(cardElement("span","label",label));
+   if(label==="Output volume"||label==="Microphone gain"){
+    const container=cardElement("span","volume-reading",""),meter=cardElement("span","volume-meter","");
+    meter.setAttribute("aria-hidden","true");
+    const fill=cardElement("span","volume-fill","");
+    if(volume!=null&&localData&&localData.maxVolume>0)fill.style.width=Math.max(0,Math.min(100,volume/localData.maxVolume*100))+"%";
+    meter.append(fill);container.append(meter,reading);row.append(container);
+   }else row.append(reading);
+   card.append(row);
+  }
+  grid.append(card);
+ }
+ let note=topologyData?"Remote status comes from periodic mesh updates.":"Waiting for mesh status.";
+ if(topologyData&&topologyData.incomplete)note+=" Some devices may be missing because mesh discovery failed or the snapshot is full.";
+ if(topologyError)note+=" Network updates unavailable; showing last known data.";
+ $("networkNote").textContent=note;
+}
 async function submitVolume(kind){
  const slider=$(kind+"Slider"),status=$(kind+"Status"),value=Number(slider.value);
  status.textContent="Saving...";
@@ -116,8 +208,9 @@ function drawTopology(data){
  $("mapNote").textContent="Solid: direct to this device. Dashed: last reported links between other nodes. Scroll sideways to view.";
 }
 async function refreshTopology(){
- try{const response=await fetch("/api/topology",{cache:"no-store"});if(!response.ok)throw new Error("topology");drawTopology(await response.json())}
- catch(e){$("mapNote").textContent="Topology unavailable; showing last known map."}
+ try{const response=await fetch("/api/topology",{cache:"no-store"});if(!response.ok)throw new Error("topology");topologyData=await response.json();topologyAt=performance.now();topologyError=false;drawTopology(topologyData)}
+ catch(e){topologyError=true;$("mapNote").textContent="Topology unavailable; showing last known map."}
+ renderNetwork();
  setTimeout(refreshTopology,5000);
 }
 async function refresh(){
@@ -125,6 +218,7 @@ async function refresh(){
   const response=await fetch("/api/status",{cache:"no-store"});
   if(!response.ok)throw new Error("status");
   const d=await response.json();
+  localData=d;localError=false;
   $("outputMax").textContent="/ "+d.maxVolume; $("micMax").textContent="/ "+d.maxVolume;
   for(const kind of ["output","mic"]){
    const slider=$(kind+"Slider");
@@ -137,11 +231,13 @@ async function refresh(){
   $("battery").textContent=d.battery<0?"--":d.battery+"%";
   $("mac").textContent=d.mac; localMac=d.mac; $("channel").textContent=d.channel; $("uptime").textContent=duration(d.uptime);
   $("connection").className="badge live"; $("connection").innerHTML='<span class="dot"></span>Live';
- }catch(e){$("connection").className="badge offline";$("connection").innerHTML='<span class="dot"></span>Disconnected'}
+ }catch(e){localError=true;$("connection").className="badge offline";$("connection").innerHTML='<span class="dot"></span>Disconnected'}
+ renderNetwork();
  setTimeout(refresh,2000);
 }
 refresh();
 refreshTopology();
+setInterval(renderNetwork,1000);
 </script></body></html>)HTML";
 
 #endif

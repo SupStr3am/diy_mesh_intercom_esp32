@@ -38,7 +38,7 @@ class WebDashboard {
         bool start(HardwareControls& controls, MeshManager& manager);
         bool stop();
         void recordHttpRequest();
-        void recordHttpError();
+        void recordHttpError(const char* operation, esp_err_t error);
         static esp_err_t servePage(httpd_req_t* request);
         static esp_err_t redirectToPortal(httpd_req_t* request);
         static esp_err_t serveStatus(httpd_req_t* request);

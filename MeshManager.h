@@ -6,6 +6,8 @@
 #include <Arduino.h>
 #include <List.hpp>
 
+class HardwareControls;
+
 static constexpr int MAX_TOPOLOGY_NODES = 20;
 
 struct TopologyNode {
@@ -13,12 +15,22 @@ struct TopologyNode {
     bool direct;
     uint8_t neighborCount;
     mac_addr neighbors[MAX_LSA_PEERS];
+    bool hasStatus;
+    unsigned long lastLSATimestamp;
+    int8_t battery;
+    uint8_t outputVolume;
+    uint8_t micVolume;
+    bool muted;
 };
 
-struct TopologySnapshot {
+struct TopologyIndex {
     int count;
-    TopologyNode nodes[MAX_TOPOLOGY_NODES];
+    bool incomplete;
+    mac_addr nodes[MAX_TOPOLOGY_NODES];
 };
+
+static_assert(sizeof(TopologyIndex) <= 136, "Topology index must fit on the HTTP stack");
+static_assert(sizeof(TopologyNode) <= 320, "Topology node must fit on the HTTP stack");
 
 struct MeshDiagnostics {
     uint32_t healthReceived;
@@ -34,9 +46,11 @@ class MeshManager {
         static health_message healthMessage;
         static lsa_message lsaMessage;
         static portMUX_TYPE topologyMux;
-        static TopologySnapshot topology;
+        static Peer* topologyNodes[MAX_TOPOLOGY_NODES];
+        static int topologyCount;
+        static bool topologyIncomplete;
         static MeshDiagnostics diagnostics;
-        static void updateTopologyLocked(const Peer& peer);
+        static void updateTopologyLocked(Peer& peer);
     public:
         MeshManager();
         bool init();
@@ -45,7 +59,8 @@ class MeshManager {
         Peer* getPeer(mac_addr mac);
         int getDirectPeerMacs(mac_addr* out, int maxCount);
         int getPeerCount();
-        void getTopologySnapshot(TopologySnapshot& out);
+        void getTopologyIndex(TopologyIndex& out);
+        bool getTopologyNode(const mac_addr& mac, TopologyNode& out);
         void getDiagnostics(MeshDiagnostics& out);
         Peer* getPeerAt(int index);
         void compileShortestNextHopPaths();
@@ -53,7 +68,7 @@ class MeshManager {
         void forwardMessage(struct_message &msg);
         void maintainDirectPeers();
         void sendHealthMessage();
-        void sendLSAMessage();
+        void sendLSAMessage(const HardwareControls& controls);
         void forwardLSAMessage(lsa_message &msg);
 };
 

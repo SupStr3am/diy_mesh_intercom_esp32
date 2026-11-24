@@ -89,10 +89,11 @@ typedef struct {
 static constexpr uint8_t BROADCAST_MAC[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 static constexpr uint8_t TTL = 5;
 extern mac_addr DEVICE_MAC; // Set to the device's actual MAC address at runtime (defined in MeshManager.cpp).
-static constexpr int MAX_LSA_PEERS = 40; // Max direct peers advertised per LSA message -> ESP-NOW Message Limit.
+static constexpr int MAX_LSA_PEERS = 39; // Max direct peers advertised within the ESP-NOW payload limit.
 static constexpr unsigned long DIRECT_PEER_TIMEOUT_MS = 2000;
 static constexpr unsigned long HEALTH_MESSAGE_INTERVAL_MS = 500;
 static constexpr unsigned long LSA_MESSAGE_INTERVAL_MS = 5000;
+static constexpr unsigned long LSA_STATUS_STALE_MS = 30000;
 static constexpr unsigned long DIRECT_PEER_MAINTENANCE_INTERVAL_MS = 1000;
 
 typedef struct {
@@ -113,6 +114,10 @@ typedef struct {
     uint8_t source_mac[6];
     uint8_t sequence;
     uint8_t peer_count;
+    int8_t battery;
+    uint8_t output_volume;
+    uint8_t mic_volume;
+    uint8_t muted;
     mac_addr direct_peers[MAX_LSA_PEERS];
 } lsa_message;
 
@@ -127,5 +132,7 @@ static_assert(sizeof(struct_message) != sizeof(lsa_message) &&
               sizeof(lsa_message) != sizeof(health_message),
               "ESP-NOW message types must have distinct sizes");
 static_assert(sizeof(struct_message) <= 250, "ESP-NOW payload limit is 250 bytes");
+static_assert(sizeof(lsa_message) <= 250, "LSA exceeds the ESP-NOW payload limit");
+static_assert(MAX_LSA_PEERS >= 20, "LSAs must support at least 20 direct peers");
 
 #endif

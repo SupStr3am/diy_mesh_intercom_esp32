@@ -20,6 +20,12 @@ class Peer {
         portMUX_TYPE rxRingMux = portMUX_INITIALIZER_UNLOCKED;
         uint8_t nextHopTo[6]; // MAC address of the next hop to reach this peer.
         uint8_t lastLSASequence = 0;
+        bool hasLSA = false;
+        unsigned long lastLSATimestamp = 0;
+        int8_t battery = -1;
+        uint8_t outputVolume = 0;
+        uint8_t micVolume = 0;
+        bool muted = false;
 
         // Audio playback state, only touched by the audio RX task.
         OpusDecoder* decoder = nullptr; // Created on the first received audio packet.
