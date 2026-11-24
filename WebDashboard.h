@@ -2,6 +2,7 @@
 #define WEBDASHBOARD_H
 
 #include <Arduino.h>
+#include <DNSServer.h>
 #include <esp_http_server.h>
 #include "HardwareControls.h"
 #include "MeshManager.h"
@@ -22,6 +23,9 @@ class WebDashboard {
         Snapshot snapshot;
         portMUX_TYPE snapshotMux = portMUX_INITIALIZER_UNLOCKED;
         httpd_handle_t server = nullptr;
+        DNSServer dnsServer;
+        bool dnsRunning = false;
+        char portalUrl[32] = {};
         bool apEnabled = false;
         unsigned long lastSnapshotTime = 0;
         unsigned long lastDiagnosticTime = 0;
@@ -36,6 +40,7 @@ class WebDashboard {
         void recordHttpRequest();
         void recordHttpError();
         static esp_err_t servePage(httpd_req_t* request);
+        static esp_err_t redirectToPortal(httpd_req_t* request);
         static esp_err_t serveStatus(httpd_req_t* request);
         static esp_err_t serveVolume(httpd_req_t* request);
         static esp_err_t serveTopology(httpd_req_t* request);

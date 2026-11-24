@@ -65,6 +65,14 @@ bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
         return false;
     }
 
+    const IPAddress apIp = WiFi.softAPIP();
+    if (!WiFi.softAPConfig(apIp, apIp, WiFi.softAPSubnetMask(), IPAddress(0, 0, 0, 0), apIp)) {
+        Serial.println("Dashboard: failed to configure captive portal DNS for DHCP");
+        stop();
+        return false;
+    }
+    snprintf(portalUrl, sizeof(portalUrl), "http://%s/", apIp.toString().c_str());
+
     lastSnapshotTime = millis() - 200;
     update(controls);
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -73,6 +81,7 @@ bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
     config.max_open_sockets = 4;
     config.recv_wait_timeout = 2;
     config.send_wait_timeout = 2;
+    config.uri_match_fn = httpd_uri_match_wildcard;
     err = httpd_start(&server, &config);
     if (err != ESP_OK) {
         Serial.printf("Dashboard: HTTP server failed to start: %d\n", (int)err);
@@ -101,15 +110,27 @@ bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
     volume.method = HTTP_POST;
     volume.handler = serveVolume;
     volume.user_ctx = this;
+    httpd_uri_t captivePortal = {};
+    captivePortal.uri = "/*";
+    captivePortal.method = HTTP_GET;
+    captivePortal.handler = redirectToPortal;
+    captivePortal.user_ctx = this;
     err = httpd_register_uri_handler(server, &page);
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &status);
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &topology);
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &volume);
+    if (err == ESP_OK) err = httpd_register_uri_handler(server, &captivePortal);
     if (err != ESP_OK) {
         Serial.printf("Dashboard: HTTP route registration failed: %d\n", (int)err);
         stop();
         return false;
     }
+    if (!dnsServer.start(53, "*", apIp)) {
+        Serial.println("Dashboard: captive portal DNS server failed to start");
+        stop();
+        return false;
+    }
+    dnsRunning = true;
     Serial.printf("Dashboard enabled: %s, http://%s/ (channel %u)\n",
                   ssid, WiFi.softAPIP().toString().c_str(), channel);
     lastDiagnosticTime = millis();
@@ -125,6 +146,10 @@ bool WebDashboard::stop() {
         }
         server = nullptr;
     }
+    if (dnsRunning) {
+        dnsServer.stop();
+        dnsRunning = false;
+    }
     if (apEnabled) {
         if (!WiFi.enableAP(false)) {
             Serial.println("Dashboard: access point failed to stop");
@@ -138,6 +163,7 @@ bool WebDashboard::stop() {
 
 void WebDashboard::update(const HardwareControls& controls) {
     if (!apEnabled) return;
+    if (dnsRunning) dnsServer.processNextRequest();
     const unsigned long now = millis();
     if (server != nullptr && now - lastDiagnosticTime >= 5000) {
         lastDiagnosticTime = now;
@@ -202,6 +228,17 @@ esp_err_t WebDashboard::servePage(httpd_req_t* request) {
     httpd_resp_set_type(request, "text/html; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     const esp_err_t err = httpd_resp_send(request, DASHBOARD_PAGE, sizeof(DASHBOARD_PAGE) - 1);
+    if (err != ESP_OK) dashboard->recordHttpError();
+    return err;
+}
+
+esp_err_t WebDashboard::redirectToPortal(httpd_req_t* request) {
+    WebDashboard* dashboard = static_cast<WebDashboard*>(request->user_ctx);
+    dashboard->recordHttpRequest();
+    esp_err_t err = httpd_resp_set_status(request, "302 Found");
+    if (err == ESP_OK) err = httpd_resp_set_hdr(request, "Location", dashboard->portalUrl);
+    if (err == ESP_OK) err = httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    if (err == ESP_OK) err = httpd_resp_send(request, nullptr, 0);
     if (err != ESP_OK) dashboard->recordHttpError();
     return err;
 }

@@ -19,8 +19,13 @@ class HardwareControls {
 
         DisplayMode displayMode = DisplayMode::Idle;
         unsigned long displayDeadline = 0;
+        static constexpr int BATTERY_SAMPLE_COUNT = 10;
         int cachedBatteryPercentage = -1;
         unsigned long batteryReadingTime = 0;
+        unsigned long batterySampleTime = 0;
+        int batterySamples[BATTERY_SAMPLE_COUNT] = {};
+        int batterySampleIndex = 0;
+        bool batteryBufferFull = false;
         bool webToggleRequested = false;
         bool flashing = false;
         unsigned long flashStepTime = 0;
@@ -57,6 +62,8 @@ class HardwareControls {
         void writeLeds(int led1, int led2, int led3);
         void ledsTurnOff();
         void showVolumeOnLeds(int volume, bool mirrored);
+        void updateBatteryReading();
+        void showBatteryOnLeds();
         int getBatteryPercentage();
         void loadVolumes();
         void saveVolumes();

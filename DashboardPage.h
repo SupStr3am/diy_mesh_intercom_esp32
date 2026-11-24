@@ -51,14 +51,14 @@ footer{color:#85898e;font-size:.75rem;line-height:1.6;margin-top:24px}
 <section class="card"><div class="label">Output volume</div><div class="value"><span id="output">--</span> <span class="unit" id="outputMax"></span></div><input id="outputSlider" class="volume-slider" type="range" min="1" max="50" step="1" value="25" aria-label="Output volume"><div class="note volume-status" id="outputStatus" role="status" aria-live="polite"></div></section>
 <section class="card"><div class="label">Microphone gain</div><div class="value"><span id="mic">--</span> <span class="unit" id="micMax"></span></div><input id="micSlider" class="volume-slider" type="range" min="1" max="50" step="1" value="25" aria-label="Microphone gain"><div class="note volume-status" id="micStatus" role="status" aria-live="polite"></div></section>
 <section class="card"><div class="label">Microphone</div><div id="mute" class="value small-value">--</div><div class="note">Physical mute switch</div></section>
-<section class="card"><div class="label">Battery</div><div id="battery" class="value">--</div><div id="batteryAge" class="note">Waiting for reading</div></section>
+<section class="card"><div class="label">Battery</div><div id="battery" class="value">--</div></section>
 <section class="card wide"><div class="row"><span class="label">Device MAC</span><span class="reading" id="mac">--</span></div>
 <div class="row"><span class="label">Wi-Fi channel</span><span class="reading" id="channel">--</span></div>
 <div class="row"><span class="label">Uptime</span><span class="reading" id="uptime">--</span></div></section>
 <section class="card wide"><div class="row"><span class="label">Mesh topology</span><span class="reading" id="mapCount">--</span></div>
 <div class="map-scroll"><svg id="map" role="img" aria-label="Known mesh nodes and their direct links"></svg></div>
 <div class="note" id="mapNote">Loading topology...</div></section>
-</div><footer>Battery is the last successful reading, not necessarily live. This network has no internet connection. Four encoder presses turn the dashboard off.</footer>
+</div>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -135,7 +135,6 @@ async function refresh(){
   }
   $("mute").textContent=d.muted?"Muted":"Live"; $("mute").className="value small-value "+(d.muted?"red":"green");
   $("battery").textContent=d.battery<0?"--":d.battery+"%";
-  $("batteryAge").textContent=d.battery<0?"Reading unavailable":"Last read "+duration(d.batteryAge)+" ago";
   $("mac").textContent=d.mac; localMac=d.mac; $("channel").textContent=d.channel; $("uptime").textContent=duration(d.uptime);
   $("connection").className="badge live"; $("connection").innerHTML='<span class="dot"></span>Live';
  }catch(e){$("connection").className="badge offline";$("connection").innerHTML='<span class="dot"></span>Disconnected'}

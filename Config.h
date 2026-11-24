@@ -29,7 +29,7 @@ static constexpr int PIN_MUTE_BUTTON = 13;
 static constexpr int PIN_LED_1 = 12;
 static constexpr int PIN_LED_2 = 14;
 static constexpr int PIN_LED_3 = 27;
-static constexpr int PIN_BATTERY_ADC = 2;
+static constexpr int PIN_BATTERY_ADC = 39;
 
 static constexpr int MIN_VOLUME = 1;
 static constexpr int MAX_VOLUME = 50;
@@ -45,6 +45,8 @@ static constexpr float BATTERY_DIVIDER_R1_OHMS = 27000.0f;
 static constexpr float BATTERY_DIVIDER_R2_OHMS = 10000.0f;
 static constexpr float BATTERY_MAX_VOLTAGE = 4.15f;
 static constexpr float BATTERY_MIN_VOLTAGE = 3.40f;
+static constexpr float BATTERY_DIVIDER_RATIO = (BATTERY_DIVIDER_R1_OHMS + BATTERY_DIVIDER_R2_OHMS) / BATTERY_DIVIDER_R2_OHMS;
+static constexpr unsigned long BATTERY_SAMPLE_INTERVAL_MS = 5000;
 
 // Empty enables an open dashboard; otherwise use 8-63 printable ASCII characters.
 static constexpr char DASHBOARD_AP_PASSWORD[] = "sup.stream";

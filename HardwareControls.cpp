@@ -12,8 +12,7 @@ static const int8_t ENCODER_LOOKUP[] = {
      0,  1, -1,  0
 };
 
-static constexpr float BATTERY_DIVIDER_RATIO = (BATTERY_DIVIDER_R1_OHMS + BATTERY_DIVIDER_R2_OHMS) / BATTERY_DIVIDER_R2_OHMS;
-static_assert(PIN_BATTERY_ADC == 2, "Battery ADC channel must match GPIO2");
+static_assert(PIN_BATTERY_ADC == 39, "ADC1_CHANNEL_3 maps to GPIO39");
 static_assert(MIN_VOLUME >= 0 && MAX_VOLUME <= 255, "Volume settings must fit in one byte");
 
 void HardwareControls::init() {
@@ -36,20 +35,50 @@ void HardwareControls::init() {
     micMuted = (lastMuteButton == HIGH);
 
     pinMode(PIN_BATTERY_ADC, INPUT);
-    cachedBatteryPercentage = getBatteryPercentage();
-    if (cachedBatteryPercentage >= 0) batteryReadingTime = millis();
+    updateBatteryReading();
     enterMode(DisplayMode::Battery);
 }
 
 void HardwareControls::showBattery() {
-    const int percentage = getBatteryPercentage();
-    if (percentage >= 0) {
-        cachedBatteryPercentage = percentage;
-        batteryReadingTime = millis();
-    } else if (cachedBatteryPercentage >= 0) {
-        Serial.println("Using last successful battery reading");
-    }
     enterMode(DisplayMode::Battery);
+}
+
+void HardwareControls::updateBatteryReading() {
+    batterySampleTime = millis();
+    const int percentage = getBatteryPercentage();
+    if (percentage < 0) {
+        return;
+    }
+
+    batteryReadingTime = batterySampleTime;
+    batterySamples[batterySampleIndex] = percentage;
+    batterySampleIndex = (batterySampleIndex + 1) % BATTERY_SAMPLE_COUNT;
+    if (batterySampleIndex == 0) batteryBufferFull = true;
+
+    if (cachedBatteryPercentage < 0 || !batteryBufferFull) {
+        cachedBatteryPercentage = percentage;
+    } else {
+        bool allLower = true;
+        for (int i = 0; i < BATTERY_SAMPLE_COUNT; ++i) {
+            if (batterySamples[i] >= cachedBatteryPercentage) {
+                allLower = false;
+                break;
+            }
+        }
+        if (allLower) --cachedBatteryPercentage;
+        if (percentage > cachedBatteryPercentage + 3) {
+            cachedBatteryPercentage = percentage;
+        }
+    }
+    if (displayMode == DisplayMode::Battery) showBatteryOnLeds();
+}
+
+void HardwareControls::showBatteryOnLeds() {
+    // LED3 lights from 25%, LED2 from 50%, LED1 from 75%.
+    const int percentage = cachedBatteryPercentage;
+    setLeds(percentage >= 75 ? MAX_LED_BRIGHTNESS : 0,
+            percentage >= 50 ? MAX_LED_BRIGHTNESS : 0,
+            percentage >= 25 ? MAX_LED_BRIGHTNESS : 0);
 }
 
 void HardwareControls::enterMode(DisplayMode mode) {
@@ -68,7 +97,6 @@ void HardwareControls::enterMode(DisplayMode mode) {
             Serial.println("Mic Volume mode");
             break;
         case DisplayMode::Battery: {
-            // LED3 lights from 25%, LED2 from 50%, LED1 from 75%.
             const int percentage = cachedBatteryPercentage;
             if (percentage < 0) {
                 setLeds(0, 0, 0);
@@ -76,9 +104,7 @@ void HardwareControls::enterMode(DisplayMode mode) {
                 Serial.println("Battery reading unavailable");
                 break;
             }
-            setLeds(percentage >= 75 ? MAX_LED_BRIGHTNESS : 0,
-                    percentage >= 50 ? MAX_LED_BRIGHTNESS : 0,
-                    percentage >= 25 ? MAX_LED_BRIGHTNESS : 0);
+            showBatteryOnLeds();
             displayDeadline = millis() + BATTERY_SHOW_MS;
             Serial.printf("Battery: %d%%\n", percentage);
             break;
@@ -90,6 +116,9 @@ void HardwareControls::enterMode(DisplayMode mode) {
 }
 
 void HardwareControls::update() {
+    if (millis() - batterySampleTime >= BATTERY_SAMPLE_INTERVAL_MS) {
+        updateBatteryReading();
+    }
     applyPendingWebVolumeChanges();
     updateEncoder();
     updateEncoderButton();
@@ -379,23 +408,27 @@ int HardwareControls::getBatteryPercentage() {
     static bool initialized = false;
     static esp_adc_cal_characteristics_t characteristics;
     if (!initialized) {
-        const esp_err_t err = adc2_config_channel_atten(ADC2_CHANNEL_2, ADC_ATTEN_DB_11);
+        esp_err_t err = adc1_config_width(ADC_WIDTH_BIT_12);
+        if (err != ESP_OK) {
+            Serial.printf("Battery ADC width configuration failed: %d\n", (int)err);
+            return -1;
+        }
+        err = adc1_config_channel_atten(ADC1_CHANNEL_3, ADC_ATTEN_DB_11);
         if (err != ESP_OK) {
             Serial.printf("Battery ADC configuration failed: %d\n", (int)err);
             return -1;
         }
         const esp_adc_cal_value_t calibration = esp_adc_cal_characterize(
-            ADC_UNIT_2, ADC_ATTEN_DB_11, ADC_WIDTH_BIT_12, 1100, &characteristics);
+            ADC_UNIT_1, ADC_ATTEN_DB_11, ADC_WIDTH_BIT_12, 1100, &characteristics);
         if (calibration == ESP_ADC_CAL_VAL_DEFAULT_VREF) {
             Serial.println("Battery ADC: using default 1100 mV reference");
         }
         initialized = true;
     }
 
-    int raw = 0;
-    const esp_err_t err = adc2_get_raw(ADC2_CHANNEL_2, ADC_WIDTH_BIT_12, &raw);
-    if (err != ESP_OK) {
-        Serial.printf("Battery ADC read failed: %d (ADC2 may be in use by Wi-Fi)\n", (int)err);
+    const int raw = adc1_get_raw(ADC1_CHANNEL_3);
+    if (raw < 0) {
+        Serial.printf("Battery ADC read failed: %d\n", raw);
         return -1;
     }
     const float pinVoltage = esp_adc_cal_raw_to_voltage((uint32_t)raw, &characteristics) / 1000.0f;
