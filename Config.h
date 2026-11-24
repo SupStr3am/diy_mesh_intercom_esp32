@@ -60,6 +60,23 @@ static constexpr i2s_port_t I2S_PORT = I2S_NUM_0;
 static constexpr uint32_t SAMPLE_RATE = 24000;
 static constexpr uint8_t I2S_CHANNELS = 2;
 
+// Thresholds are mean absolute PCM levels before software microphone gain.
+// The defaults are provisional; tune with the actual headset and environment.
+static constexpr bool MIC_EXPANDER_ENABLED = true;
+static constexpr uint16_t MIC_EXPANDER_OPEN_LEVEL = 467;
+static constexpr uint16_t MIC_EXPANDER_CLOSE_LEVEL = 234;
+static constexpr uint16_t MIC_EXPANDER_MIN_GAIN_Q15 = 8220; // Approximately -12 dB.
+static constexpr uint32_t MIC_EXPANDER_HOLD_MS = 200;
+static constexpr uint32_t MIC_EXPANDER_ATTACK_MS = 5;
+static constexpr uint32_t MIC_EXPANDER_RELEASE_MS = 250;
+static_assert(MIC_EXPANDER_CLOSE_LEVEL > 0 &&
+              MIC_EXPANDER_CLOSE_LEVEL < MIC_EXPANDER_OPEN_LEVEL &&
+              MIC_EXPANDER_OPEN_LEVEL <= 32768, "Invalid microphone expander thresholds");
+static_assert(MIC_EXPANDER_MIN_GAIN_Q15 <= 32768, "Invalid microphone expander gain");
+static_assert(SAMPLE_RATE * MIC_EXPANDER_ATTACK_MS / 1000 > 0 &&
+              SAMPLE_RATE * MIC_EXPANDER_RELEASE_MS / 1000 > 0,
+              "Microphone expander ramps must have at least one sample");
+
 static constexpr uint8_t OPUS_CHANNELS = 1;
 static constexpr uint8_t OPUS_FRAME_DURATION_MS = 40;
 static constexpr size_t OPUS_FRAME_SAMPLES = (SAMPLE_RATE * OPUS_FRAME_DURATION_MS) / 1000;

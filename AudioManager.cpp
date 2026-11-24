@@ -20,6 +20,12 @@ struct_message AudioManager::txMessage = {};
 struct_message AudioManager::rxWorkMessage = {};
 
 OpusEncoder AudioManager::enc;
+MicExpander AudioManager::micExpander(
+    MIC_EXPANDER_OPEN_LEVEL, MIC_EXPANDER_CLOSE_LEVEL,
+    SAMPLE_RATE * MIC_EXPANDER_HOLD_MS / 1000,
+    SAMPLE_RATE * MIC_EXPANDER_ATTACK_MS / 1000,
+    SAMPLE_RATE * MIC_EXPANDER_RELEASE_MS / 1000,
+    MIC_EXPANDER_MIN_GAIN_Q15);
 
 AudioManager::AudioManager(MeshManager &meshMgr) : meshManager(meshMgr) {}
 
@@ -99,8 +105,7 @@ bool AudioManager::initES8388() {
 
     success &= es8388Write(0x03, 0x00);
 
-    // ADC PGA gain: 0 dB. (0x00)
-    // 0x44 
+    // ADC PGA gain: +15 dB on each channel.
 
     success &= es8388Write(0x09, 0x55);
 
@@ -386,11 +391,14 @@ void AudioManager::processTxAudio() {
         monoInputBuffer[i] = txAudioBuffer[i * 2];
     }
 
-    if (controls != nullptr) {
-        if (controls->isMicMuted()) {
-            return;
-        }
+    if (controls != nullptr && controls->isMicMuted()) {
+        micExpander.reset();
+        return;
+    }
 
+    micExpander.process(monoInputBuffer, OPUS_FRAME_SAMPLES, MIC_EXPANDER_ENABLED);
+
+    if (controls != nullptr) {
         // Mic gain in Q8: the default volume is unity gain.
         const int32_t micGain = (controls->getMicVolume() * 256) / DEFAULT_VOLUME;
         for (size_t i = 0; i < OPUS_FRAME_SAMPLES; i++){

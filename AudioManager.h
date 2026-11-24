@@ -5,6 +5,7 @@
 #include <PCMFlowOpus.h>
 #include "MeshManager.h"
 #include "HardwareControls.h"
+#include "MicExpander.h"
 #include <Arduino.h>
 
 class AudioManager {
@@ -16,6 +17,7 @@ class AudioManager {
         static int32_t mixBuffer[OPUS_FRAME_SAMPLES];
         static uint8_t opusPacket[OPUS_PACKET_CAPACITY];
         static OpusEncoder enc;
+        static MicExpander micExpander;
         static struct_message txMessage;
         static struct_message rxWorkMessage;
         MeshManager& meshManager;

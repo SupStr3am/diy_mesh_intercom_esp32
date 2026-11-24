@@ -1,0 +1,110 @@
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+#include "../Config.h"
+#include "../MicExpander.h"
+
+using esp_err_t = int;
+constexpr esp_err_t ESP_OK = 0;
+constexpr int portMAX_DELAY = 0;
+int16_t capturedLevel = 0;
+struct SerialType {
+    template<class... T> void printf(const char*, T...) {}
+    void println(const char*) {}
+} Serial;
+
+esp_err_t i2s_read(i2s_port_t, int16_t* buffer, size_t size, size_t* bytesRead, int) {
+    std::fill(buffer, buffer + size / sizeof(int16_t), capturedLevel);
+    *bytesRead = size;
+    return ESP_OK;
+}
+
+class HardwareControls {
+public:
+    int volume = DEFAULT_VOLUME;
+    bool muted = false;
+    bool isMicMuted() const { return muted; }
+    int getMicVolume() const { return volume; }
+};
+
+class Encoder {
+public:
+    std::vector<std::vector<int16_t>> frames;
+    size_t encodeFrame(int16_t* samples, size_t count, uint8_t* output, size_t) {
+        frames.emplace_back(samples, samples + count);
+        output[0] = 1;
+        return 1;
+    }
+};
+
+class MeshManager {
+public:
+    size_t published = 0;
+    void publishMessage(struct_message&) { ++published; }
+};
+
+mac_addr DEVICE_MAC = {};
+class AudioManager {
+public:
+    int16_t txAudioBuffer[AUDIO_BUFFER_SAMPLES] = {};
+    int16_t monoInputBuffer[OPUS_FRAME_SAMPLES] = {};
+    uint8_t opusPacket[OPUS_PACKET_CAPACITY] = {};
+    struct_message txMessage = {};
+    MicExpander micExpander;
+    HardwareControls* controls;
+    Encoder enc;
+    MeshManager meshManager;
+
+    explicit AudioManager(HardwareControls& c)
+        : micExpander(MIC_EXPANDER_OPEN_LEVEL, MIC_EXPANDER_CLOSE_LEVEL,
+                      SAMPLE_RATE * MIC_EXPANDER_HOLD_MS / 1000,
+                      SAMPLE_RATE * MIC_EXPANDER_ATTACK_MS / 1000,
+                      SAMPLE_RATE * MIC_EXPANDER_RELEASE_MS / 1000,
+                      MIC_EXPANDER_MIN_GAIN_Q15), controls(&c) {}
+    void processTxAudio();
+};
+
+#include "mic_expander_tx.inc"
+
+static void capture(AudioManager& manager) {
+    for (int i = 0; i < 20; ++i) {
+        capturedLevel = 100;
+        manager.processTxAudio();
+    }
+    for (int i = 0; i < 3; ++i) {
+        capturedLevel = 1200;
+        manager.processTxAudio();
+    }
+}
+
+int main() {
+    HardwareControls quiet;
+    HardwareControls loud;
+    loud.volume = DEFAULT_VOLUME * 2;
+    AudioManager first(quiet);
+    AudioManager second(loud);
+    capture(first);
+    capture(second);
+    assert(first.enc.frames.size() == second.enc.frames.size());
+    for (size_t frame = 0; frame < first.enc.frames.size(); ++frame) {
+        for (size_t i = 0; i < OPUS_FRAME_SAMPLES; ++i) {
+            assert(second.enc.frames[frame][i] == first.enc.frames[frame][i] * 2);
+        }
+    }
+    assert(first.enc.frames[19].back() < 30);
+    assert(first.enc.frames.back().back() == 1200);
+    assert(first.meshManager.published == 23);
+
+    quiet.muted = true;
+    first.processTxAudio();
+    assert(first.meshManager.published == 23);
+    assert(first.txMessage.sequence == 23);
+    quiet.muted = false;
+    capturedLevel = 100;
+    first.processTxAudio();
+    assert(first.enc.frames.back().front() == 100);
+    assert(first.meshManager.published == 24);
+    assert(first.txMessage.sequence == 24);
+}
