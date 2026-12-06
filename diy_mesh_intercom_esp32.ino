@@ -5,6 +5,7 @@
 #include "HardwareControls.h"
 #include "SoundEffects.h"
 #include "WebDashboard.h"
+#include "FirmwareUpdater.h"
 
 TaskHandle_t g_audioTaskHandle = nullptr;
 TaskHandle_t g_audioRxTaskHandle = nullptr;
@@ -53,6 +54,8 @@ void setup() {
 
     Serial.println();
     Serial.println("ESP32 + ES8388 Intercom Mesh");
+
+    FirmwareUpdater::checkAtStartup(hardwareControls);
 
     if (!meshManager.init()) {
         Serial.println("MeshManager initialization failed.");

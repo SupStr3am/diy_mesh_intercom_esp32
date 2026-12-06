@@ -40,9 +40,12 @@ jobs:
 
       - name: Build firmware
         shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          printf '#define FIRMWARE_VERSION "%s"\n' "$RELEASE_TAG" > FirmwareBuildVersion.h
           arduino-cli compile \
-            --fqbn 'esp32:esp32:esp32:UploadSpeed=921600,CPUFreq=240,FlashFreq=80,FlashMode=qio,FlashSize=4M,PartitionScheme=default,DebugLevel=none,PSRAM=disabled,LoopCore=1,EventsCore=1,EraseFlash=none,JTAGAdapter=default,ZigbeeMode=default' \
+            --fqbn 'esp32:esp32:esp32:UploadSpeed=921600,CPUFreq=240,FlashFreq=80,FlashMode=qio,FlashSize=4M,PartitionScheme=min_spiffs,DebugLevel=none,PSRAM=disabled,LoopCore=1,EventsCore=1,EraseFlash=none,JTAGAdapter=default,ZigbeeMode=default' \
             --output-dir "$RUNNER_TEMP/firmware" \
             "$GITHUB_WORKSPACE"
 
@@ -51,12 +54,15 @@ jobs:
         run: |
           image="$RUNNER_TEMP/firmware/diy_mesh_intercom_esp32.ino.bin"
           size=$(stat -c %s "$image")
-          echo "Application image: $size bytes (OTA slot: 1310720 bytes)"
-          if (( size == 0 || size > 1310720 )); then
+          echo "Application image: $size bytes (OTA slot: 1966080 bytes)"
+          if (( size == 0 || size > 1966080 )); then
             echo "::error::Application image is empty or exceeds the OTA slot."
             exit 1
           fi
           cp "$image" "$RUNNER_TEMP/firmware/intercom-esp32.bin"
+          cp "$RUNNER_TEMP/firmware/diy_mesh_intercom_esp32.ino.bootloader.bin" "$RUNNER_TEMP/firmware/bootloader.bin"
+          cp "$RUNNER_TEMP/firmware/diy_mesh_intercom_esp32.ino.partitions.bin" "$RUNNER_TEMP/firmware/partitions.bin"
+          cp "$HOME/.arduino15/packages/esp32/hardware/esp32/3.3.12/tools/partitions/boot_app0.bin" "$RUNNER_TEMP/firmware/boot_app0.bin"
 
       - name: Publish GitHub release
         shell: bash
@@ -64,7 +70,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/firmware/intercom-esp32.bin" \
+          gh release create "$RELEASE_TAG" \
+            "$RUNNER_TEMP/firmware/intercom-esp32.bin" \
+            "$RUNNER_TEMP/firmware/bootloader.bin" \
+            "$RUNNER_TEMP/firmware/partitions.bin" \
+            "$RUNNER_TEMP/firmware/boot_app0.bin" \
             --verify-tag \
             --title "$RELEASE_TAG" \
             --generate-notes
