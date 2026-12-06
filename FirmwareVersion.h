@@ -8,10 +8,6 @@
 #include "FirmwareBuildVersion.h"
 #endif
 
-#ifndef FIRMWARE_VERSION
-#define FIRMWARE_VERSION ""
-#endif
-
 struct FirmwareVersion {
     const char* parts[3];
     size_t lengths[3];

@@ -71,6 +71,8 @@ class HardwareControls {
         void init();
         void update();
         void showBattery();
+        void showUpdateLed(uint8_t index);
+        void restoreLeds();
         bool takeWebToggleRequest();
         void flashWebEnabled();
         bool requestOutputVolumeFromWeb(int volume);

@@ -51,6 +51,9 @@ static constexpr unsigned long BATTERY_SAMPLE_INTERVAL_MS = 5000;
 // Empty enables an open dashboard; otherwise use 8-63 printable ASCII characters.
 static constexpr char DASHBOARD_AP_PASSWORD[] = "sup.stream";
 
+// Version used by locally compiled firmware; release builds use their Git tag.
+static constexpr char LOCAL_FIRMWARE_VERSION[] = "release-v1.0.2";
+
 // ============================================================
 // AUDIO CONFIGURATION
 // ============================================================

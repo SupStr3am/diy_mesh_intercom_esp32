@@ -365,6 +365,16 @@ void HardwareControls::writeLeds(int led1, int led2, int led3) {
     analogWrite(PIN_LED_3, led3);
 }
 
+void HardwareControls::showUpdateLed(uint8_t index) {
+    writeLeds(index == 0 ? MAX_LED_BRIGHTNESS : 0,
+              index == 1 ? MAX_LED_BRIGHTNESS : 0,
+              index == 2 ? MAX_LED_BRIGHTNESS : 0);
+}
+
+void HardwareControls::restoreLeds() {
+    writeLeds(ledLevels[0], ledLevels[1], ledLevels[2]);
+}
+
 bool HardwareControls::takeWebToggleRequest() {
     const bool requested = webToggleRequested;
     webToggleRequested = false;

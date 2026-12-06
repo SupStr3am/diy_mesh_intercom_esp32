@@ -5,7 +5,7 @@ class HardwareControls;
 
 class FirmwareUpdater {
 public:
-    static void checkAtStartup(const HardwareControls& controls);
+    static void checkAtStartup(HardwareControls& controls);
 };
 
 #endif

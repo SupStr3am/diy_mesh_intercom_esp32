@@ -1,4 +1,5 @@
 #include "FirmwareUpdater.h"
+#include "Config.h"
 #include "FirmwareVersion.h"
 #include "HardwareControls.h"
 
@@ -9,9 +10,17 @@
 #include <WiFi.h>
 #include <esp_ota_ops.h>
 #include <esp_wifi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 #include <time.h>
 
 namespace {
+#ifdef FIRMWARE_VERSION
+constexpr const char* CURRENT_FIRMWARE_VERSION = FIRMWARE_VERSION;
+#else
+constexpr const char* CURRENT_FIRMWARE_VERSION = LOCAL_FIRMWARE_VERSION;
+#endif
 constexpr char UPDATE_SSID[] = "ICUpdate";
 constexpr char UPDATE_PASSWORD[] = "icupdate";
 constexpr char RELEASE_URL[] = "https://github.com/SupStr3am/diy_mesh_intercom_esp32/releases/latest";
@@ -23,6 +32,50 @@ constexpr unsigned long CONNECT_TIMEOUT_MS = 10000;
 constexpr unsigned long TIME_SYNC_TIMEOUT_MS = 10000;
 constexpr unsigned long DOWNLOAD_TIMEOUT_MS = 300000;
 constexpr uint16_t HTTP_TIMEOUT_MS = 10000;
+
+class UpdateIndicator {
+    HardwareControls& controls;
+    SemaphoreHandle_t stopped = nullptr;
+    TaskHandle_t task = nullptr;
+
+    static void animate(void* parameter) {
+        UpdateIndicator& indicator = *static_cast<UpdateIndicator*>(parameter);
+        uint8_t step = 0;
+        while (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200)) == 0) {
+            step = (step + 1) % 4;
+            indicator.controls.showUpdateLed(step == 3 ? 1 : step);
+        }
+        xSemaphoreGive(indicator.stopped);
+        vTaskDelete(nullptr);
+    }
+
+public:
+    explicit UpdateIndicator(HardwareControls& hardwareControls) : controls(hardwareControls) {}
+
+    bool start() {
+        stopped = xSemaphoreCreateBinary();
+        if (stopped == nullptr) {
+            Serial.println("OTA: unable to create update indicator; update check skipped");
+            return false;
+        }
+        controls.showUpdateLed(0);
+        if (xTaskCreate(animate, "otaLeds", 2048, this, 1, &task) != pdPASS) {
+            controls.restoreLeds();
+            Serial.println("OTA: unable to start update indicator; update check skipped");
+            return false;
+        }
+        return true;
+    }
+
+    ~UpdateIndicator() {
+        if (task != nullptr) {
+            xTaskNotifyGive(task);
+            xSemaphoreTake(stopped, portMAX_DELAY);
+            controls.restoreLeds();
+        }
+        if (stopped != nullptr) vSemaphoreDelete(stopped);
+    }
+};
 
 bool waitForConnection() {
     WiFi.begin(UPDATE_SSID, UPDATE_PASSWORD);
@@ -158,7 +211,7 @@ void checkRelease() {
     const String tag = location.substring(sizeof(RELEASE_TAG_PREFIX) - 1);
     FirmwareVersion current;
     FirmwareVersion latest;
-    if (!parseFirmwareVersion(FIRMWARE_VERSION, current) ||
+    if (!parseFirmwareVersion(CURRENT_FIRMWARE_VERSION, current) ||
         !parseFirmwareVersion(tag.c_str(), latest)) {
         Serial.println("OTA: invalid firmware or release version");
         return;
@@ -182,16 +235,18 @@ void checkRelease() {
 }
 }
 
-void FirmwareUpdater::checkAtStartup(const HardwareControls& controls) {
+void FirmwareUpdater::checkAtStartup(HardwareControls& controls) {
     FirmwareVersion current;
-    if (!parseFirmwareVersion(FIRMWARE_VERSION, current)) {
-        Serial.println("OTA: unversioned build; update check skipped");
+    if (!parseFirmwareVersion(CURRENT_FIRMWARE_VERSION, current)) {
+        Serial.println("OTA: invalid firmware version; update check skipped");
         return;
     }
     if (controls.getCachedBatteryPercentage() < MIN_UPDATE_BATTERY) {
         Serial.println("OTA: battery below 50% or unavailable; update check skipped");
         return;
     }
+    UpdateIndicator indicator(controls);
+    if (!indicator.start()) return;
     WiFi.persistent(false);
     if (!WiFi.mode(WIFI_STA)) {
         Serial.println("OTA: failed to start Wi-Fi");
