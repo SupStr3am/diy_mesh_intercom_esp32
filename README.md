@@ -22,3 +22,6 @@ update check.
 During the startup update check, the three LEDs bounce back and forth while
 the device scans for `ICUpdate`, checks for a release, and installs an update.
 They return to their normal display if the check finishes without a restart.
+The update Wi-Fi must provide Internet access, working DNS, and outbound UDP
+port 123 for clock synchronization. If synchronization times out, check those
+requirements and that the network does not require a captive-portal login.

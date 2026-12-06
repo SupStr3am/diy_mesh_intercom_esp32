@@ -29,7 +29,8 @@ constexpr char RELEASE_DOWNLOAD_PREFIX[] = "https://github.com/SupStr3am/diy_mes
 constexpr char ASSET_HOST_PREFIX[] = "https://release-assets.githubusercontent.com/";
 constexpr int MIN_UPDATE_BATTERY = 50;
 constexpr unsigned long CONNECT_TIMEOUT_MS = 10000;
-constexpr unsigned long TIME_SYNC_TIMEOUT_MS = 10000;
+// Allow the ESP32 SNTP client's 15-second first-server timeout and fallback.
+constexpr unsigned long TIME_SYNC_TIMEOUT_MS = 30000;
 constexpr unsigned long DOWNLOAD_TIMEOUT_MS = 300000;
 constexpr uint16_t HTTP_TIMEOUT_MS = 10000;
 
@@ -95,7 +96,7 @@ bool syncClock() {
         delay(100);
     }
     if (time(nullptr) >= 1609459200) return true;
-    Serial.println("OTA: clock synchronization timed out");
+    Serial.println("OTA: clock synchronization timed out; check Internet, DNS and UDP port 123");
     return false;
 }
 

@@ -5,6 +5,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -33,9 +34,15 @@ struct SerialMock {
 } Serial;
 
 unsigned long nowMs = 0;
+unsigned long clockReadyAt = 0;
 unsigned long millis() { return nowMs; }
 void delay(unsigned long ms) { nowMs += ms; }
 void configTime(long, int, const char*, const char*) {}
+time_t mockTime(time_t* result) {
+    const time_t value = nowMs >= clockReadyAt ? 1609459200 : 0;
+    if (result != nullptr) *result = value;
+    return value;
+}
 
 struct ESPMock {
     bool restarted = false;
@@ -263,7 +270,9 @@ public:
     void end() {}
 };
 
+#define time mockTime
 #include "../FirmwareUpdater.cpp"
+#undef time
 
 void reset() {
     assert(activeTask == nullptr);
@@ -272,6 +281,7 @@ void reset() {
     observeBlockingWork = nullptr;
     observedBlockingCalls = 0;
     nowMs = 0;
+    clockReadyAt = 0;
     channelRestores = 0;
     responseIndex = 0;
     responses.clear();
@@ -326,6 +336,23 @@ int main() {
     WiFi.connects = false;
     FirmwareUpdater::checkAtStartup(controls);
     assert(nowMs == 10000 && WiFi.disconnected && channelRestores == 1 && urls.empty());
+
+    reset();
+    clockReadyAt = 22000;
+    const std::string currentRelease =
+        std::string("https://github.com/SupStr3am/diy_mesh_intercom_esp32/releases/tag/") +
+        CURRENT_FIRMWARE_VERSION;
+    responses = {{302, currentRelease.c_str(), 0, ""}};
+    FirmwareUpdater::checkAtStartup(controls);
+    assert(nowMs == 22000 && responseIndex == 1 && WiFi.disconnected && channelRestores == 1);
+
+    reset();
+    clockReadyAt = ~0UL;
+    const int restoresBeforeTimeout = controls.restores;
+    FirmwareUpdater::checkAtStartup(controls);
+    assert(nowMs == 30000 && urls.empty() && WiFi.disconnected && channelRestores == 1);
+    assert(controls.restores == restoresBeforeTimeout + 1);
+    assert(Serial.lastLine == "OTA: clock synchronization timed out; check Internet, DNS and UDP port 123");
 
 #ifndef FIRMWARE_VERSION
     assert(std::strcmp(CURRENT_FIRMWARE_VERSION, LOCAL_FIRMWARE_VERSION) == 0);
