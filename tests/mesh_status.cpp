@@ -16,17 +16,30 @@ public:
 static unsigned long clockMs = 0;
 static esp_now_recv_cb_t receiveCallback = nullptr;
 static std::vector<uint8_t> sent;
+static std::vector<mac_addr> destinations;
 static bool failAdd = false;
+static bool failSend = false;
+static bool failCallback = false;
+static int deinitializations = 0;
+static int criticalCountdown = 0;
+static mac_addr refreshDuringMaintenance;
 SerialType Serial;
 WiFiType WiFi;
 unsigned long millis() { return clockMs; }
 esp_err_t esp_now_init() { return ESP_OK; }
-esp_err_t esp_now_register_recv_cb(esp_now_recv_cb_t callback) { receiveCallback = callback; return ESP_OK; }
+esp_err_t esp_now_deinit() { ++deinitializations; return ESP_OK; }
+esp_err_t esp_now_register_recv_cb(esp_now_recv_cb_t callback) {
+    receiveCallback = callback;
+    return failCallback ? 1 : ESP_OK;
+}
 esp_err_t esp_now_add_peer(const esp_now_peer_info_t*) { return failAdd ? 1 : ESP_OK; }
 esp_err_t esp_now_del_peer(const uint8_t*) { return ESP_OK; }
-esp_err_t esp_now_send(const uint8_t*, const uint8_t* data, size_t length) {
+esp_err_t esp_now_send(const uint8_t* destination, const uint8_t* data, size_t length) {
     sent.assign(data, data + length);
-    return ESP_OK;
+    mac_addr mac;
+    memcpy(mac.bytes, destination, sizeof(mac.bytes));
+    destinations.push_back(mac);
+    return failSend ? 1 : ESP_OK;
 }
 esp_err_t esp_wifi_get_mac(int, uint8_t* out) { memset(out, 0x11, 6); return ESP_OK; }
 
@@ -36,6 +49,21 @@ esp_err_t esp_wifi_get_mac(int, uint8_t* out) { memset(out, 0x11, 6); return ESP
 static void receive(const lsa_message& message) {
     esp_now_recv_info_t info = {};
     receiveCallback(&info, reinterpret_cast<const uint8_t*>(&message), sizeof(message));
+}
+
+static void receiveHealth(const mac_addr& source) {
+    health_message message = {};
+    memcpy(message.source_mac, source.bytes, sizeof(source.bytes));
+    esp_now_recv_info_t info = {};
+    info.src_addr = source.bytes;
+    receiveCallback(&info, reinterpret_cast<const uint8_t*>(&message), sizeof(message));
+}
+
+void beforeCritical() {
+    if (criticalCountdown > 0 && --criticalCountdown == 0) {
+        ++clockMs;
+        receiveHealth(refreshDuringMaintenance);
+    }
 }
 
 struct TestSnapshot {
@@ -59,6 +87,16 @@ int main(int argc, char** argv) {
     static_assert(sizeof(TopologyIndex) <= 136, "topology index must stay small");
     static_assert(sizeof(TopologyNode) <= 320, "single-node snapshot must fit on the HTTP stack");
     MeshManager mesh;
+    if (argc > 1 && strcmp(argv[1], "callback-failure") == 0) {
+        failCallback = true;
+        assert(!mesh.init() && deinitializations == 1);
+        return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "broadcast-failure") == 0) {
+        failAdd = true;
+        assert(!mesh.init() && deinitializations == 1);
+        return 0;
+    }
     assert(mesh.init());
     if (argc > 1 && strcmp(argv[1], "overflow") == 0) {
         lsa_message node = {};
@@ -102,6 +140,95 @@ int main(int argc, char** argv) {
         mesh.compileShortestNextHopPaths();
         const uint8_t noRoute[6] = {};
         assert(memcmp(remote->nextHopTo, noRoute, 6) == 0);
+        return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "discovery") == 0) {
+        mac_addr first, second;
+        memset(first.bytes, 0x31, 6);
+        memset(second.bytes, 0x32, 6);
+        assert(mesh.addPeer(first, true));
+        lsa_message links = {};
+        links.output_volume = 10;
+        links.mic_volume = 20;
+        memcpy(links.source_mac, first.bytes, 6);
+        links.peer_count = 1;
+        links.direct_peers[0] = second;
+        receive(links);
+
+        memcpy(links.source_mac, second.bytes, 6);
+        links.peer_count = 0;
+        receive(links);
+        Peer* remote = mesh.getPeer(second);
+        assert(remote && memcmp(remote->nextHopTo, first.bytes, 6) == 0);
+
+        clockMs = LSA_STATUS_STALE_MS;
+        mesh.getPeer(first)->lastDirectMessageTimestamp = clockMs;
+        mesh.maintainDirectPeers();
+        const uint8_t noRoute[6] = {};
+        assert(memcmp(remote->nextHopTo, noRoute, 6) == 0);
+        memcpy(links.source_mac, first.bytes, 6);
+        links.peer_count = 1;
+        links.direct_peers[0] = second;
+        receive(links);
+        assert(memcmp(remote->nextHopTo, first.bytes, 6) == 0);
+
+        mesh.getPeer(first)->isDirect = false;
+        mesh.compileShortestNextHopPaths();
+        sent.clear();
+        struct_message audio = {};
+        audio.ttl = 2;
+        memcpy(audio.destination_mac, second.bytes, 6);
+        mesh.forwardMessage(audio);
+        assert(sent.empty());
+        return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "join") == 0) {
+        mac_addr first, second;
+        memset(first.bytes, 0x31, 6);
+        memset(second.bytes, 0x32, 6);
+        clockMs = 100;
+        assert(!mesh.hasReachablePeers());
+        receiveHealth(first);
+        assert(mesh.hasReachablePeers());
+        refreshDuringMaintenance = first;
+        criticalCountdown = 3;
+        mesh.maintainDirectPeers();
+        assert(mesh.getPeer(first)->isDirect);
+        struct_message audio = {};
+        destinations.clear();
+        mesh.publishMessage(audio);
+        assert(destinations.size() == 1 && memcmp(destinations[0].bytes, first.bytes, 6) == 0);
+        receiveHealth(second);
+        assert(mesh.getPeerCount() == 2);
+        destinations.clear();
+        mesh.publishMessage(audio);
+        assert(destinations.size() == 2);
+        clockMs = 2200;
+        receiveHealth(second);
+        mesh.maintainDirectPeers();
+        assert(!mesh.getPeer(first)->isDirect);
+        assert(mesh.hasReachablePeers());
+        destinations.clear();
+        mesh.publishMessage(audio);
+        assert(destinations.size() == 1 && memcmp(destinations[0].bytes, second.bytes, 6) == 0);
+        receiveHealth(first);
+        assert(mesh.getPeer(first)->isDirect);
+        destinations.clear();
+        mesh.publishMessage(audio);
+        assert(destinations.size() == 2);
+        failSend = true;
+        const int printsBefore = Serial.prints;
+        mesh.publishMessage(audio);
+        audio.ttl = 2;
+        memcpy(audio.destination_mac, second.bytes, 6);
+        mesh.forwardMessage(audio);
+        MeshDiagnostics counters;
+        mesh.getDiagnostics(counters);
+        assert(counters.audioSendErrors == 3 && Serial.prints == printsBefore + 1);
+        clockMs += 1000;
+        mesh.forwardMessage(audio);
+        mesh.getDiagnostics(counters);
+        assert(counters.audioSendErrors == 4 && Serial.prints == printsBefore + 2);
         return 0;
     }
     HardwareControls controls;
@@ -151,11 +278,13 @@ int main(int argc, char** argv) {
     message.sequence = 201;
     receive(message);
     getSnapshot(mesh, snapshot);
-    assert(sent.empty() && snapshot.nodes[0].lastLSATimestamp == 2000);
+    assert(!sent.empty() && snapshot.nodes[0].lastLSATimestamp == 32000);
+    sent.clear();
+    clockMs = 62000;
     message.sequence = 100;
     receive(message);
     getSnapshot(mesh, snapshot);
-    assert(!sent.empty() && snapshot.nodes[0].lastLSATimestamp == 32000);
+    assert(!sent.empty() && snapshot.nodes[0].lastLSATimestamp == 62000);
 
     message.sequence = 128;
     clockMs = 0xfffffff0UL;

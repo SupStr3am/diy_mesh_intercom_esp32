@@ -1,11 +1,9 @@
 #ifndef PEER_H
 #define PEER_H
 
-#include <List.hpp>
 #include <PCMFlowOpus.h>
 #include "Config.h"
 #include <Arduino.h>
-#include <List.hpp>
 
 class Peer {
     public:
@@ -21,6 +19,7 @@ class Peer {
         uint8_t nextHopTo[6]; // MAC address of the next hop to reach this peer.
         uint8_t lastLSASequence = 0;
         bool hasLSA = false;
+        bool lsaRoutingExpired = false;
         unsigned long lastLSATimestamp = 0;
         int8_t battery = -1;
         uint8_t outputVolume = 0;

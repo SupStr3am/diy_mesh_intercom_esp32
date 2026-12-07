@@ -3,6 +3,7 @@
 #include "DashboardPageCompressed.h"
 #include "DashboardEncoding.h"
 #include "Config.h"
+#include "DeviceSettings.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_heap_caps.h>
@@ -33,18 +34,8 @@ bool WebDashboard::toggle(HardwareControls& controls, MeshManager& manager) {
 }
 
 bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
-    const size_t passwordLength = strlen(DASHBOARD_AP_PASSWORD);
-    if (passwordLength != 0 && (passwordLength < 8 || passwordLength > 63)) {
-        Serial.println("Dashboard: DASHBOARD_AP_PASSWORD must be empty or 8-63 printable ASCII characters");
-        return false;
-    }
-    for (size_t i = 0; i < passwordLength; ++i) {
-        const unsigned char character = static_cast<unsigned char>(DASHBOARD_AP_PASSWORD[i]);
-        if (character < 0x20 || character > 0x7e) {
-            Serial.println("Dashboard: DASHBOARD_AP_PASSWORD must contain only printable ASCII characters");
-            return false;
-        }
-    }
+    char password[64] = {};
+    if (!DeviceSettings::readDashboardPassword(password, sizeof(password))) return false;
 
     mesh = &manager;
     this->controls = &controls;
@@ -60,7 +51,7 @@ bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
     snprintf(ssid, sizeof(ssid), "IC_%02X%02X%02X%02X%02X%02X",
              DEVICE_MAC.bytes[0], DEVICE_MAC.bytes[1], DEVICE_MAC.bytes[2],
              DEVICE_MAC.bytes[3], DEVICE_MAC.bytes[4], DEVICE_MAC.bytes[5]);
-    if (!WiFi.softAP(ssid, passwordLength == 0 ? nullptr : DASHBOARD_AP_PASSWORD, channel, 0, 1)) {
+    if (!WiFi.softAP(ssid, password, channel, 0, 1)) {
         Serial.println("Dashboard: access point failed to start");
         logDashboardHeap("AP start failed");
         apEnabled = true;
@@ -69,10 +60,6 @@ bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
     }
     apEnabled = true;
     logDashboardHeap("after AP");
-    if (passwordLength == 0) {
-        Serial.println("Dashboard: warning: access point is open (no password)");
-    }
-
     uint8_t activeChannel;
     err = esp_wifi_get_channel(&activeChannel, &secondary);
     if (err != ESP_OK || activeChannel != channel) {

@@ -1,8 +1,6 @@
-#include <List.hpp>
 #include "Config.h"
 #include "Peer.h"
 #include <Arduino.h>
-#include <List.hpp>
 
 Peer::Peer(mac_addr mac, bool direct) : isDirect(direct), lastDirectMessageTimestamp(0) {
     memcpy(macAddress, mac.bytes, sizeof(macAddress));

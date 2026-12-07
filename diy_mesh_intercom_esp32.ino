@@ -6,6 +6,7 @@
 #include "SoundEffects.h"
 #include "WebDashboard.h"
 #include "FirmwareUpdater.h"
+#include "DeviceSettings.h"
 
 TaskHandle_t g_audioTaskHandle = nullptr;
 TaskHandle_t g_audioRxTaskHandle = nullptr;
@@ -55,7 +56,11 @@ void setup() {
     Serial.println();
     Serial.println("ESP32 + ES8388 Intercom Mesh");
 
-    FirmwareUpdater::checkAtStartup(hardwareControls);
+    if (DeviceSettings::provisionLocal()) {
+        FirmwareUpdater::checkAtStartup(hardwareControls);
+    } else {
+        Serial.println("OTA: local provisioning failed; update check skipped");
+    }
 
     if (!meshManager.init()) {
         Serial.println("MeshManager initialization failed.");

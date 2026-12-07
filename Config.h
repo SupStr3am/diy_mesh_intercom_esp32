@@ -1,7 +1,6 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include "driver/i2s.h"
-#include <List.hpp>
 
 #ifndef CONFIG_H
 #define CONFIG_H
@@ -47,12 +46,6 @@ static constexpr float BATTERY_MAX_VOLTAGE = 4.15f;
 static constexpr float BATTERY_MIN_VOLTAGE = 3.40f;
 static constexpr float BATTERY_DIVIDER_RATIO = (BATTERY_DIVIDER_R1_OHMS + BATTERY_DIVIDER_R2_OHMS) / BATTERY_DIVIDER_R2_OHMS;
 static constexpr unsigned long BATTERY_SAMPLE_INTERVAL_MS = 5000;
-
-// Empty enables an open dashboard; otherwise use 8-63 printable ASCII characters.
-static constexpr char DASHBOARD_AP_PASSWORD[] = "sup.stream";
-
-// Version used by locally compiled firmware; release builds use their Git tag.
-static constexpr char LOCAL_FIRMWARE_VERSION[] = "release-v1.0.3";
 
 // ============================================================
 // AUDIO CONFIGURATION

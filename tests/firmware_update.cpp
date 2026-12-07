@@ -354,7 +354,7 @@ int main() {
     assert(controls.restores == restoresBeforeTimeout + 1);
     assert(Serial.lastLine == "OTA: clock synchronization timed out; check Internet, DNS and UDP port 123");
 
-#ifndef FIRMWARE_VERSION
+#if !defined(FIRMWARE_VERSION) && defined(LOCAL_FIRMWARE_VERSION)
     assert(std::strcmp(CURRENT_FIRMWARE_VERSION, LOCAL_FIRMWARE_VERSION) == 0);
     FirmwareVersion version;
     assert(parseFirmwareVersion(CURRENT_FIRMWARE_VERSION, version));
@@ -374,7 +374,7 @@ int main() {
     FirmwareUpdater::checkAtStartup(controls);
     assert(responseIndex == 2 && !Update.started && !ESP.restarted);
     return 0;
-#else
+#elif defined(FIRMWARE_VERSION)
     assert(std::strcmp(CURRENT_FIRMWARE_VERSION, FIRMWARE_VERSION) == 0);
 #endif
 

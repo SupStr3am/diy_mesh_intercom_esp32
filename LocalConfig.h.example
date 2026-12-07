@@ -1,0 +1,4 @@
+#pragma once
+
+#define LOCAL_DASHBOARD_AP_PASSWORD "sup.stream"
+#define LOCAL_FIRMWARE_VERSION "release-v1.0.4"

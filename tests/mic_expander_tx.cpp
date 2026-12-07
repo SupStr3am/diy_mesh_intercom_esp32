@@ -42,6 +42,8 @@ public:
 class MeshManager {
 public:
     size_t published = 0;
+    bool reachable = true;
+    bool hasReachablePeers() const { return reachable; }
     void publishMessage(struct_message&) { ++published; }
 };
 
@@ -107,4 +109,12 @@ int main() {
     assert(first.enc.frames.back().front() == 100);
     assert(first.meshManager.published == 24);
     assert(first.txMessage.sequence == 24);
+    first.meshManager.reachable = false;
+    first.processTxAudio();
+    assert(first.enc.frames.size() == 24 && first.meshManager.published == 24);
+    assert(first.txMessage.sequence == 25);
+    first.meshManager.reachable = true;
+    first.processTxAudio();
+    assert(first.enc.frames.size() == 25 && first.meshManager.published == 25);
+    assert(first.txMessage.sequence == 26);
 }

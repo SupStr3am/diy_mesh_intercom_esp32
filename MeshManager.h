@@ -4,7 +4,6 @@
 #include "Peer.h"
 #include <esp_now.h>
 #include <Arduino.h>
-#include <List.hpp>
 
 class HardwareControls;
 
@@ -40,7 +39,6 @@ struct MeshDiagnostics {
 
 class MeshManager {
     private:
-        static List<Peer*> peers;
         static MeshManager* instance;
         static void onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len);
         static health_message healthMessage;
@@ -51,6 +49,7 @@ class MeshManager {
         static bool topologyIncomplete;
         static MeshDiagnostics diagnostics;
         static void updateTopologyLocked(Peer& peer);
+        static void sendAudio(const uint8_t* destination, const struct_message& message);
     public:
         MeshManager();
         bool init();
@@ -59,6 +58,7 @@ class MeshManager {
         Peer* getPeer(mac_addr mac);
         int getDirectPeerMacs(mac_addr* out, int maxCount);
         int getPeerCount();
+        bool hasReachablePeers();
         void getTopologyIndex(TopologyIndex& out);
         bool getTopologyNode(const mac_addr& mac, TopologyNode& out);
         void getDiagnostics(MeshDiagnostics& out);

@@ -6,10 +6,9 @@
 #include <esp_wifi.h>
 #include <Config.h>
 #include <Arduino.h>
-#include <List.hpp>
+#include <new>
 
 
-List<Peer*> MeshManager::peers;
 MeshManager* MeshManager::instance = nullptr;
 
 mac_addr DEVICE_MAC;
@@ -20,6 +19,26 @@ Peer* MeshManager::topologyNodes[MAX_TOPOLOGY_NODES] = {};
 int MeshManager::topologyCount = 0;
 bool MeshManager::topologyIncomplete = false;
 MeshDiagnostics MeshManager::diagnostics = {};
+namespace {
+unsigned long lastAudioErrorLog = 0;
+bool audioErrorLogged = false;
+}
+
+void MeshManager::sendAudio(const uint8_t* destination, const struct_message& message) {
+    const esp_err_t result = esp_now_send(destination, reinterpret_cast<const uint8_t*>(&message), sizeof(message));
+    if (result == ESP_OK) return;
+    portENTER_CRITICAL(&topologyMux);
+    const unsigned long now = millis();
+    const uint32_t errors = ++diagnostics.audioSendErrors;
+    const bool logError = !audioErrorLogged || now - lastAudioErrorLog >= 1000;
+    if (logError) {
+        audioErrorLogged = true;
+        lastAudioErrorLog = now;
+    }
+    portEXIT_CRITICAL(&topologyMux);
+    if (logError) Serial.printf("ESP-NOW audio send error: %d (total %lu)\n",
+                                static_cast<int>(result), static_cast<unsigned long>(errors));
+}
 
 void MeshManager::updateTopologyLocked(Peer& peer) {
     int index = 0;
@@ -70,17 +89,19 @@ void MeshManager::getDiagnostics(MeshDiagnostics& out) {
 }
 
 void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
-    if (instance == nullptr || data == nullptr || (len != (int)sizeof(struct_message) && len != (int)sizeof(lsa_message) && len != (int)sizeof(health_message))) {
+    if (instance == nullptr || info == nullptr || data == nullptr || (len != (int)sizeof(struct_message) && len != (int)sizeof(lsa_message) && len != (int)sizeof(health_message))) {
         return;
     }
 
     // Handle health messages
     if (len == (int)sizeof(health_message)){
+        if (info->src_addr == nullptr) return;
         portENTER_CRITICAL(&topologyMux);
         ++diagnostics.healthReceived;
         portEXIT_CRITICAL(&topologyMux);
         mac_addr srcMac;
         memcpy(srcMac.bytes, info->src_addr, sizeof(srcMac.bytes));
+        const bool newPeer = instance->getPeer(srcMac) == nullptr;
         Peer* peer = instance->addPeer(srcMac, true);
         if (peer == nullptr) {
             return;
@@ -89,7 +110,7 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
         const bool becameDirect = peer->processDirectHealthMessage(*(health_message*)data);
         updateTopologyLocked(*peer);
         portEXIT_CRITICAL(&topologyMux);
-        if (becameDirect) {
+        if (becameDirect || newPeer) {
             instance->compileShortestNextHopPaths();
         }
         return;
@@ -111,6 +132,7 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
             return;
         }
 
+        const bool newPeer = instance->getPeer(sourceMac) == nullptr;
         Peer* peer = instance->addPeer(sourceMac, false);
         if (peer == nullptr) {
             return;
@@ -120,14 +142,17 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
         const int receivedCount = lsaMsg->peer_count;
         portENTER_CRITICAL(&topologyMux);
         const int8_t distance = (int8_t)(lsaMsg->sequence - peer->lastLSASequence);
-        if (peer->hasLSA && (distance == 0 ||
-            (distance < 0 && now - peer->lastLSATimestamp < LSA_STATUS_STALE_MS))) {
+        const bool wasStale = peer->hasLSA &&
+            (peer->lsaRoutingExpired || now - peer->lastLSATimestamp >= LSA_STATUS_STALE_MS);
+        if (peer->hasLSA && distance <= 0 &&
+            now - peer->lastLSATimestamp < LSA_STATUS_STALE_MS) {
             portEXIT_CRITICAL(&topologyMux);
             return;
         }
         peer->lastLSASequence = lsaMsg->sequence;
         peer->lastLSATimestamp = now;
         peer->hasLSA = true;
+        peer->lsaRoutingExpired = false;
         peer->battery = lsaMsg->battery;
         peer->outputVolume = lsaMsg->output_volume;
         peer->micVolume = lsaMsg->mic_volume;
@@ -141,7 +166,7 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
         }
         updateTopologyLocked(*peer);
         portEXIT_CRITICAL(&topologyMux);
-        if (changed) instance->compileShortestNextHopPaths();
+        if (changed || newPeer || wasStale) instance->compileShortestNextHopPaths();
 
         instance->forwardLSAMessage(*lsaMsg);
         
@@ -177,9 +202,15 @@ MeshManager::MeshManager() {}
 
 bool MeshManager::init() {
     instance = this;
-    WiFi.mode(WIFI_STA);
+    if (!WiFi.mode(WIFI_STA)) {
+        Serial.println("Mesh: Wi-Fi station mode failed.");
+        return false;
+    }
 
-    esp_wifi_get_mac(WIFI_IF_STA, DEVICE_MAC.bytes);
+    if (esp_wifi_get_mac(WIFI_IF_STA, DEVICE_MAC.bytes) != ESP_OK) {
+        Serial.println("Mesh: unable to read station MAC address.");
+        return false;
+    }
 
     if (esp_now_init() != ESP_OK)
     {
@@ -187,14 +218,22 @@ bool MeshManager::init() {
         return false;
     }
 
-    esp_now_register_recv_cb(onEspNowRecv);
+    if (esp_now_register_recv_cb(onEspNowRecv) != ESP_OK) {
+        Serial.println("ESP-NOW receive callback registration failed.");
+        esp_now_deinit();
+        return false;
+    }
 
     //add broadcast peer
     esp_now_peer_info_t broadcastPeer = {};
     memcpy(broadcastPeer.peer_addr, BROADCAST_MAC, sizeof(BROADCAST_MAC));
     broadcastPeer.channel = 0;
     broadcastPeer.encrypt = false;
-    esp_now_add_peer(&broadcastPeer);
+    if (esp_now_add_peer(&broadcastPeer) != ESP_OK) {
+        Serial.println("ESP-NOW broadcast peer registration failed.");
+        esp_now_deinit();
+        return false;
+    }
 
     healthMessage.sequence = 0;
     memcpy(healthMessage.source_mac, DEVICE_MAC.bytes, sizeof(mac_addr));
@@ -211,6 +250,24 @@ Peer* MeshManager::addPeer(mac_addr mac, bool direct) {
         return existingPeer;
     }
 
+    portENTER_CRITICAL(&topologyMux);
+    const bool full = topologyCount >= MAX_TOPOLOGY_NODES;
+    if (full) topologyIncomplete = true;
+    portEXIT_CRITICAL(&topologyMux);
+    if (full) {
+        Serial.println("Mesh: peer capacity reached");
+        return nullptr;
+    }
+
+    Peer* peer = new (std::nothrow) Peer(mac, direct);
+    if (peer == nullptr) {
+        Serial.println("Mesh: peer allocation failed");
+        portENTER_CRITICAL(&topologyMux);
+        topologyIncomplete = true;
+        portEXIT_CRITICAL(&topologyMux);
+        return nullptr;
+    }
+
     esp_now_peer_info_t peerInfo = {};
     memcpy(peerInfo.peer_addr, mac.bytes, sizeof(mac_addr));
     peerInfo.channel = 0;
@@ -222,14 +279,21 @@ Peer* MeshManager::addPeer(mac_addr mac, bool direct) {
         portENTER_CRITICAL(&topologyMux);
         topologyIncomplete = true;
         portEXIT_CRITICAL(&topologyMux);
+        delete peer;
         return nullptr;
     }
 
-    Peer* peer = new Peer(mac, direct);
-    peers.add(peer);
     portENTER_CRITICAL(&topologyMux);
-    updateTopologyLocked(*peer);
+    const bool inserted = topologyCount < MAX_TOPOLOGY_NODES;
+    if (inserted) updateTopologyLocked(*peer);
+    else topologyIncomplete = true;
     portEXIT_CRITICAL(&topologyMux);
+    if (!inserted) {
+        Serial.println("Mesh: peer capacity reached");
+        esp_now_del_peer(peer->macAddress);
+        delete peer;
+        return nullptr;
+    }
     return peer;
 }
 
@@ -238,173 +302,134 @@ void MeshManager::removePeer(Peer* peer) {
         return;
     }
 
-    for (int i = 0; i < peers.getSize(); ++i) {
-        Peer* existingPeer = peers.get(i);
-        if (memcmp(existingPeer->macAddress, peer->macAddress, sizeof(mac_addr)) == 0) {
-            esp_now_del_peer(peer->macAddress);
-            peers.remove(i);
-            portENTER_CRITICAL(&topologyMux);
-            for (int j = 0; j < topologyCount; ++j) {
-                if (topologyNodes[j] == peer) {
-                    topologyNodes[j] = topologyNodes[--topologyCount];
-                    break;
-                }
-            }
-            portEXIT_CRITICAL(&topologyMux);
-            return;
+    bool removed = false;
+    portENTER_CRITICAL(&topologyMux);
+    for (int i = 0; i < topologyCount; ++i) {
+        if (topologyNodes[i] == peer) {
+            topologyNodes[i] = topologyNodes[--topologyCount];
+            removed = true;
+            break;
         }
     }
+    portEXIT_CRITICAL(&topologyMux);
+    if (removed) esp_now_del_peer(peer->macAddress);
 }
 
 Peer* MeshManager::getPeer(mac_addr mac) {
-    for (int i = 0; i < peers.getSize(); ++i) {
-        Peer* peer = peers.get(i);
-        if (memcmp(peer->macAddress, mac.bytes, sizeof(mac_addr)) == 0) {
-            return peer;
+    Peer* result = nullptr;
+    portENTER_CRITICAL(&topologyMux);
+    for (int i = 0; i < topologyCount; ++i) {
+        if (memcmp(topologyNodes[i]->macAddress, mac.bytes, sizeof(mac_addr)) == 0) {
+            result = topologyNodes[i];
+            break;
         }
     }
-    return nullptr;
+    portEXIT_CRITICAL(&topologyMux);
+    return result;
 }
 
 // Copies the MACs of all directly connected peers into out and returns how many were written.
 int MeshManager::getDirectPeerMacs(mac_addr* out, int maxCount) {
     int count = 0;
-    for (int i = 0; i < peers.getSize() && count < maxCount; ++i) {
-        Peer* peer = peers.get(i);
+    portENTER_CRITICAL(&topologyMux);
+    for (int i = 0; i < topologyCount && count < maxCount; ++i) {
+        Peer* peer = topologyNodes[i];
         if (peer->isDirect) {
             memcpy(out[count].bytes, peer->macAddress, sizeof(mac_addr));
             count++;
         }
     }
+    portEXIT_CRITICAL(&topologyMux);
     return count;
 }
 
 int MeshManager::getPeerCount() {
-    return peers.getSize();
+    portENTER_CRITICAL(&topologyMux);
+    const int count = topologyCount;
+    portEXIT_CRITICAL(&topologyMux);
+    return count;
+}
+
+bool MeshManager::hasReachablePeers() {
+    static const uint8_t noRoute[6] = {};
+    bool reachable = false;
+    portENTER_CRITICAL(&topologyMux);
+    for (int i = 0; i < topologyCount; ++i) {
+        const Peer& peer = *topologyNodes[i];
+        if (peer.isDirect || memcmp(peer.nextHopTo, noRoute, sizeof(noRoute)) != 0) {
+            reachable = true;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&topologyMux);
+    return reachable;
 }
 
 Peer* MeshManager::getPeerAt(int index) {
-    if (index < 0 || index >= peers.getSize()) {
-        return nullptr;
-    }
-    return peers.get(index);
+    portENTER_CRITICAL(&topologyMux);
+    Peer* peer = index >= 0 && index < topologyCount ? topologyNodes[index] : nullptr;
+    portEXIT_CRITICAL(&topologyMux);
+    return peer;
 }
 
 void MeshManager::compileShortestNextHopPaths() {
-    const int peerCount = peers.getSize();
-    if (peerCount == 0) {
-        return;
-    }
+    int queue[MAX_TOPOLOGY_NODES];
+    int firstHop[MAX_TOPOLOGY_NODES];
+    int head = 0;
+    int tail = 0;
 
-    Peer** previousHop = new Peer*[peerCount];
-    bool* visited = new bool[peerCount];
-
-    for (int i = 0; i < peerCount; ++i) {
-        previousHop[i] = nullptr;
-        visited[i] = false;
-    }
-
-    List<Peer*> queue;
-
-    for (int i = 0; i < peerCount; ++i) {
-        Peer* peer = peers.get(i);
-        if (peer == nullptr) {
-            continue;
-        }
-
-        if (peer->isDirect) {
-            visited[i] = true;
-            queue.add(peer);
-            memcpy(peer->nextHopTo, peer->macAddress, sizeof(peer->nextHopTo));
-        } else {
-            memset(peer->nextHopTo, 0, sizeof(peer->nextHopTo));
+    portENTER_CRITICAL(&topologyMux);
+    for (int i = 0; i < topologyCount; ++i) {
+        firstHop[i] = -1;
+        if (topologyNodes[i]->isDirect) {
+            firstHop[i] = i;
+            queue[tail++] = i;
         }
     }
 
-    while (queue.getSize() > 0) {
-        Peer* current = queue.get(0);
-        queue.remove(0);
-
-        int currentIndex = -1;
-        for (int i = 0; i < peerCount; ++i) {
-            if (peers.get(i) == current) {
-                currentIndex = i;
-                break;
-            }
-        }
-
-        if (currentIndex < 0) {
-            continue;
-        }
-
-        for (int i = 0; i < current->directPeerCount; ++i) {
-            mac_addr neighborMac = current->directPeers[i];
-            Peer* neighbor = getPeer(neighborMac);
-            if (neighbor == nullptr) {
-                continue;
-            }
-
-            int neighborIndex = -1;
-            for (int j = 0; j < peerCount; ++j) {
-                if (peers.get(j) == neighbor) {
-                    neighborIndex = j;
+    while (head < tail) {
+        const int current = queue[head++];
+        const Peer& peer = *topologyNodes[current];
+        if (peer.lsaRoutingExpired) continue;
+        for (int i = 0; i < peer.directPeerCount; ++i) {
+            for (int j = 0; j < topologyCount; ++j) {
+                if (firstHop[j] < 0 &&
+                    memcmp(topologyNodes[j]->macAddress, peer.directPeers[i].bytes, sizeof(mac_addr)) == 0) {
+                    firstHop[j] = firstHop[current];
+                    queue[tail++] = j;
                     break;
                 }
             }
-
-            if (neighborIndex < 0 || visited[neighborIndex]) {
-                continue;
-            }
-
-            visited[neighborIndex] = true;
-            // Remember the first hop on the path, not just the previous node.
-            previousHop[neighborIndex] = current->isDirect ? current : previousHop[currentIndex];
-            queue.add(neighbor);
         }
     }
-
-    for (int i = 0; i < peerCount; ++i) {
-        Peer* peer = peers.get(i);
-        if (peer == nullptr) {
-            continue;
-        }
-
-        if (peer->isDirect) {
-            memcpy(peer->nextHopTo, peer->macAddress, sizeof(peer->nextHopTo));
-            continue;
-        }
-
-        if (visited[i] && previousHop[i] != nullptr) {
-            memcpy(peer->nextHopTo, previousHop[i]->macAddress, sizeof(peer->nextHopTo));
+    for (int i = 0; i < topologyCount; ++i) {
+        Peer& peer = *topologyNodes[i];
+        if (firstHop[i] >= 0) {
+            memcpy(peer.nextHopTo, topologyNodes[firstHop[i]]->macAddress, sizeof(peer.nextHopTo));
         } else {
-            memset(peer->nextHopTo, 0, sizeof(peer->nextHopTo));
+            memset(peer.nextHopTo, 0, sizeof(peer.nextHopTo));
         }
     }
-
-    delete[] previousHop;
-    delete[] visited;
+    portEXIT_CRITICAL(&topologyMux);
 }
 
 void MeshManager::publishMessage(struct_message &msg) {
     static const uint8_t noRoute[6] = {};
-    for (int i = 0; i < peers.getSize(); ++i) {
-        Peer* peer = peers.get(i);
+    for (int i = 0; i < getPeerCount(); ++i) {
+        Peer* peer = getPeerAt(i);
         if (peer == nullptr) {
             continue;
         }
 
+        uint8_t nextHop[6];
+        portENTER_CRITICAL(&topologyMux);
         memcpy(msg.destination_mac, peer->macAddress, sizeof(mac_addr));
-        const uint8_t* nextHop = peer->isDirect ? peer->macAddress : peer->nextHopTo;
+        memcpy(nextHop, peer->isDirect ? peer->macAddress : peer->nextHopTo, sizeof(nextHop));
+        portEXIT_CRITICAL(&topologyMux);
         if (memcmp(nextHop, noRoute, sizeof(noRoute)) == 0) {
             continue;
         }
-        esp_err_t result = esp_now_send(nextHop, (uint8_t*)&msg, sizeof(struct_message));
-        if (result != ESP_OK) {
-            portENTER_CRITICAL(&topologyMux);
-            ++diagnostics.audioSendErrors;
-            portEXIT_CRITICAL(&topologyMux);
-            Serial.printf("ESP-NOW audio send error: %d\n", (int)result);
-        }
+        sendAudio(nextHop, msg);
     }
 }
 
@@ -415,43 +440,51 @@ void MeshManager::forwardMessage(struct_message &msg) {
 
     msg.ttl--;
 
-    Peer* peer = getPeer(*(mac_addr*)msg.destination_mac);
+    mac_addr destination;
+    memcpy(destination.bytes, msg.destination_mac, sizeof(destination.bytes));
+    Peer* peer = getPeer(destination);
     if (peer == nullptr) {
         return;
     }
 
-    if (peer->isDirect) {
-        esp_now_send(peer->macAddress, (uint8_t*)&msg, sizeof(struct_message));
-    } else {
-        esp_now_send(peer->nextHopTo, (uint8_t*)&msg, sizeof(struct_message));
-    }
+    static const uint8_t noRoute[6] = {};
+    uint8_t nextHop[6];
+    portENTER_CRITICAL(&topologyMux);
+    memcpy(nextHop, peer->isDirect ? peer->macAddress : peer->nextHopTo, sizeof(nextHop));
+    portEXIT_CRITICAL(&topologyMux);
+    if (memcmp(nextHop, noRoute, sizeof(noRoute)) == 0) return;
+    sendAudio(nextHop, msg);
 }
 
 void MeshManager::maintainDirectPeers() {
-    unsigned long currentTime = millis();
-    for (int i = 0; i < peers.getSize(); ++i) {
-        Peer* peer = peers.get(i);
+    bool routesChanged = false;
+    for (int i = 0; i < getPeerCount(); ++i) {
+        Peer* peer = getPeerAt(i);
         if (peer == nullptr) {
             continue;
         }
 
         portENTER_CRITICAL(&topologyMux);
+        const unsigned long currentTime = millis();
         const bool timedOut = peer->isDirect && (currentTime - peer->lastDirectMessageTimestamp > DIRECT_PEER_TIMEOUT_MS);
+        const bool lsaExpired = peer->hasLSA && !peer->lsaRoutingExpired &&
+            currentTime - peer->lastLSATimestamp >= LSA_STATUS_STALE_MS;
+        if (lsaExpired) peer->lsaRoutingExpired = true;
         if (timedOut) {
             peer->isDirect = false;
             updateTopologyLocked(*peer);
             memset(peer->nextHopTo, 0, sizeof(peer->nextHopTo));
         }
         portEXIT_CRITICAL(&topologyMux);
-        if (timedOut) {
-            compileShortestNextHopPaths();
-        }
+        routesChanged |= timedOut || lsaExpired;
     }
+    if (routesChanged) compileShortestNextHopPaths();
 }
 
 void MeshManager::sendHealthMessage() {
     healthMessage.sequence++;
-    esp_now_send(BROADCAST_MAC, (uint8_t*)&healthMessage, sizeof(health_message));
+    const esp_err_t result = esp_now_send(BROADCAST_MAC, (uint8_t*)&healthMessage, sizeof(health_message));
+    if (result != ESP_OK) Serial.printf("ESP-NOW health send error: %d\n", static_cast<int>(result));
 }
 
 void MeshManager::sendLSAMessage(const HardwareControls& controls) {
@@ -462,9 +495,11 @@ void MeshManager::sendLSAMessage(const HardwareControls& controls) {
     lsaMessage.muted = controls.isMicMuted() ? 1 : 0;
     memset(lsaMessage.direct_peers, 0, sizeof(lsaMessage.direct_peers));
     lsaMessage.peer_count = (uint8_t)getDirectPeerMacs(lsaMessage.direct_peers, MAX_LSA_PEERS);
-    esp_now_send(BROADCAST_MAC, (uint8_t*)&lsaMessage, sizeof(lsa_message));
+    const esp_err_t result = esp_now_send(BROADCAST_MAC, (uint8_t*)&lsaMessage, sizeof(lsa_message));
+    if (result != ESP_OK) Serial.printf("ESP-NOW LSA send error: %d\n", static_cast<int>(result));
 }
 
 void MeshManager::forwardLSAMessage(lsa_message &msg) {
-    esp_now_send(BROADCAST_MAC, (uint8_t*)&msg, sizeof(lsa_message));
+    const esp_err_t result = esp_now_send(BROADCAST_MAC, (uint8_t*)&msg, sizeof(lsa_message));
+    if (result != ESP_OK) Serial.printf("ESP-NOW LSA forwarding error: %d\n", static_cast<int>(result));
 }

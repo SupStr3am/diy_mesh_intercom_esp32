@@ -5,7 +5,6 @@
 #include "Config.h"
 #include <PCMFlowOpus.h>
 #include <Arduino.h>
-#include <List.hpp>
 #include <esp_heap_caps.h>
 #include <new>
 
@@ -411,6 +410,8 @@ void AudioManager::processTxAudio() {
 
     // Account for capture frames even when encoding fails.
     txMessage.sequence++;
+    if (!meshManager.hasReachablePeers()) return;
+
     const size_t packetBytes = enc.encodeFrame(
         monoInputBuffer,
         frameCount,

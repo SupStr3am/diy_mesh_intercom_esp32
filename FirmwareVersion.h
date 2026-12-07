@@ -8,6 +8,10 @@
 #include "FirmwareBuildVersion.h"
 #endif
 
+#if !defined(FIRMWARE_VERSION) && __has_include(<LocalConfig.h>)
+#include <LocalConfig.h>
+#endif
+
 struct FirmwareVersion {
     const char* parts[3];
     size_t lengths[3];

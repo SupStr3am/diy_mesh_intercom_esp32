@@ -36,7 +36,7 @@ jobs:
           arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core install esp32:esp32@3.3.12 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli lib update-index
-          arduino-cli lib install --no-deps List@3.0.1 PCMFlow@0.2.1 PCMFlowOpus@0.2.0
+          arduino-cli lib install --no-deps PCMFlow@0.2.1 PCMFlowOpus@0.2.0
 
       - name: Build firmware
         shell: bash

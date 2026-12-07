@@ -18,8 +18,10 @@
 namespace {
 #ifdef FIRMWARE_VERSION
 constexpr const char* CURRENT_FIRMWARE_VERSION = FIRMWARE_VERSION;
-#else
+#elif defined(LOCAL_FIRMWARE_VERSION)
 constexpr const char* CURRENT_FIRMWARE_VERSION = LOCAL_FIRMWARE_VERSION;
+#else
+constexpr const char* CURRENT_FIRMWARE_VERSION = "";
 #endif
 constexpr char UPDATE_SSID[] = "ICUpdate";
 constexpr char UPDATE_PASSWORD[] = "icupdate";
