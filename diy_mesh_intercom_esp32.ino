@@ -139,6 +139,9 @@ void loop() {
         startupSoundPending = false;
         SoundEffects::play(SoundEffects::Effect::Startup);
     }
+    if (hardwareControls.takeLowBatteryWarning()) {
+        SoundEffects::play(SoundEffects::Effect::BatteryWarning);
+    }
 
     if (millis() - lastHealthMessageTime >= HEALTH_MESSAGE_INTERVAL_MS) {
         lastHealthMessageTime = millis();

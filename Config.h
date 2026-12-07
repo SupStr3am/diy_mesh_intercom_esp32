@@ -46,6 +46,9 @@ static constexpr float BATTERY_MAX_VOLTAGE = 4.15f;
 static constexpr float BATTERY_MIN_VOLTAGE = 3.40f;
 static constexpr float BATTERY_DIVIDER_RATIO = (BATTERY_DIVIDER_R1_OHMS + BATTERY_DIVIDER_R2_OHMS) / BATTERY_DIVIDER_R2_OHMS;
 static constexpr unsigned long BATTERY_SAMPLE_INTERVAL_MS = 5000;
+static constexpr int LOW_BATTERY_SOUND_PERCENT = 10;
+static constexpr int CRITICAL_BATTERY_PERCENT = 5;
+static constexpr unsigned long CRITICAL_BATTERY_BLINK_HALF_PERIOD_MS = 500;
 
 // ============================================================
 // AUDIO CONFIGURATION

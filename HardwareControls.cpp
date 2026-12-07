@@ -350,6 +350,34 @@ void HardwareControls::updateLeds() {
             writeLeds(brightness, brightness, brightness);
         }
     }
+
+    const bool showCriticalBlink = !flashing && displayMode == DisplayMode::Idle &&
+        cachedBatteryPercentage >= 0 && cachedBatteryPercentage < CRITICAL_BATTERY_PERCENT;
+    if (!showCriticalBlink) {
+        if (criticalBlinkVisible) {
+            criticalBlinkVisible = false;
+            if (!flashing) writeLeds(ledLevels[0], ledLevels[1], ledLevels[2]);
+        }
+        return;
+    }
+
+    const unsigned long now = millis();
+    if (!criticalBlinkVisible) {
+        criticalBlinkVisible = true;
+        criticalBlinkOn = true;
+        criticalBlinkStepTime = now;
+        writeLeds(MAX_LED_BRIGHTNESS, MAX_LED_BRIGHTNESS, MAX_LED_BRIGHTNESS);
+    } else {
+        const unsigned long steps = (now - criticalBlinkStepTime) / CRITICAL_BATTERY_BLINK_HALF_PERIOD_MS;
+        if (steps > 0) {
+            criticalBlinkStepTime += steps * CRITICAL_BATTERY_BLINK_HALF_PERIOD_MS;
+            if (steps % 2 != 0) {
+                criticalBlinkOn = !criticalBlinkOn;
+                const int brightness = criticalBlinkOn ? MAX_LED_BRIGHTNESS : 0;
+                writeLeds(brightness, brightness, brightness);
+            }
+        }
+    }
 }
 
 void HardwareControls::setLeds(int led1, int led2, int led3) {
@@ -379,6 +407,22 @@ bool HardwareControls::takeWebToggleRequest() {
     const bool requested = webToggleRequested;
     webToggleRequested = false;
     return requested;
+}
+
+bool HardwareControls::takeLowBatteryWarning() {
+    if (cachedBatteryPercentage < 0) return false;
+    if (!batteryWarningInitialized) {
+        batteryWarningInitialized = true;
+        batteryWarningArmed = cachedBatteryPercentage > LOW_BATTERY_SOUND_PERCENT;
+        return false;
+    }
+    if (cachedBatteryPercentage > LOW_BATTERY_SOUND_PERCENT) {
+        batteryWarningArmed = true;
+        return false;
+    }
+    if (!batteryWarningArmed) return false;
+    batteryWarningArmed = false;
+    return true;
 }
 
 void HardwareControls::flashWebEnabled() {

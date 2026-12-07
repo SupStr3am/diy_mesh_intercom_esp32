@@ -33,6 +33,10 @@ Press the encoder button in quick succession (at most 500 ms between presses):
 
 Volumes range from 1 to 50 and are saved in persistent storage. The three LEDs show a volume bar, mirrored for microphone gain. Battery LEDs 3, 2, and 1 light at 25%, 50%, and 75%, respectively. The physical mute switch mutes the microphone; startup, mute, and unmute play short tones. Dashboard activation flashes the LEDs.
 
+When the displayed battery level falls to 10% or lower, a short warning plays once after any current tone. It re-arms when the displayed level rises above 10%. No warning sound plays if the device starts at 10% or lower; it must first rise above 10% and then fall again. Below 5%, all LEDs blink once per second, temporarily yielding to control displays and other LED indications.
+
+Both warnings use the existing smoothed battery reading, sampled every 5 seconds. The displayed value and warnings can therefore lag behind a sudden voltage drop.
+
 ## Local build and USB flash
 
 Install the ESP32 Arduino core and libraries used by the release build:

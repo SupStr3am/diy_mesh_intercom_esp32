@@ -26,10 +26,15 @@ class HardwareControls {
         int batterySamples[BATTERY_SAMPLE_COUNT] = {};
         int batterySampleIndex = 0;
         bool batteryBufferFull = false;
+        bool batteryWarningInitialized = false;
+        bool batteryWarningArmed = false;
         bool webToggleRequested = false;
         bool flashing = false;
         unsigned long flashStepTime = 0;
         uint8_t flashPhase = 0;
+        bool criticalBlinkVisible = false;
+        bool criticalBlinkOn = false;
+        unsigned long criticalBlinkStepTime = 0;
         int ledLevels[3] = {0, 0, 0};
         Preferences preferences;
         bool preferencesOpen = false;
@@ -74,6 +79,7 @@ class HardwareControls {
         void showUpdateLed(uint8_t index);
         void restoreLeds();
         bool takeWebToggleRequest();
+        bool takeLowBatteryWarning();
         void flashWebEnabled();
         bool requestOutputVolumeFromWeb(int volume);
         bool requestMicVolumeFromWeb(int volume);
