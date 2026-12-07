@@ -3,6 +3,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdarg>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <ctime>
@@ -29,8 +30,17 @@ public:
 
 struct SerialMock {
     std::string lastLine;
-    void println(const char* line) { lastLine = line; }
-    void printf(const char*, ...) {}
+    std::vector<std::string> lines;
+    void println(const char* line) { lastLine = line; lines.push_back(line); }
+    void printf(const char* format, ...) {
+        char buffer[512];
+        va_list args;
+        va_start(args, format);
+        std::vsnprintf(buffer, sizeof(buffer), format, args);
+        va_end(args);
+        lastLine = buffer;
+        lines.push_back(buffer);
+    }
 } Serial;
 
 unsigned long nowMs = 0;
@@ -149,7 +159,9 @@ struct WiFiMock {
     bool autoReconnect = true;
     bool modeWorks = true;
     HardwareControls* waitForAnimation = nullptr;
-    void persistent(bool) {}
+    void persistent(bool) {
+        assert(!Serial.lines.empty() && Serial.lines.front().find("OTA: current firmware version: ") == 0);
+    }
     bool mode(int) { return modeWorks; }
     int scanNetworks(bool, bool, bool, int) {
         scanned = true;
@@ -276,6 +288,8 @@ public:
 
 void reset() {
     assert(activeTask == nullptr);
+    Serial.lines.clear();
+    Serial.lastLine.clear();
     failSemaphore = false;
     failTask = false;
     observeBlockingWork = nullptr;
@@ -293,14 +307,23 @@ void reset() {
 
 int main() {
     HardwareControls controls;
+    const std::string versionLog = std::string("OTA: current firmware version: ") +
+        (CURRENT_FIRMWARE_VERSION[0] != '\0' ? CURRENT_FIRMWARE_VERSION : "(unversioned)") + "\n";
+    FirmwareUpdater::checkAtStartup(controls, false);
+    assert(Serial.lines.size() == 2 && Serial.lines[0] == versionLog);
+    assert(Serial.lastLine == "OTA: local provisioning failed; update check skipped");
+    assert(!WiFi.scanned);
+    reset();
 #ifdef TEST_INVALID_VERSION
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
+    assert(Serial.lines[0] == versionLog);
     assert(!WiFi.scanned);
     assert(Serial.lastLine == "OTA: invalid firmware version; update check skipped");
     return 0;
 #endif
     controls.battery = 49;
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
+    assert(Serial.lines[0] == versionLog);
     assert(!WiFi.scanned);
     assert(controls.ledHistory.empty() && controls.restores == 0);
 
@@ -308,7 +331,8 @@ int main() {
     controls.battery = 50;
     WiFi.found = false;
     WiFi.waitForAnimation = &controls;
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
+    assert(Serial.lines[0] == versionLog);
     assert(WiFi.scanned && channelRestores == 1 && urls.empty());
     assert(controls.ledHistory.size() >= 5);
     assert((std::vector<uint8_t>(controls.ledHistory.begin(), controls.ledHistory.begin() + 5) ==
@@ -317,24 +341,24 @@ int main() {
 
     reset();
     failSemaphore = true;
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(!WiFi.scanned && controls.restores == 1);
     assert(Serial.lastLine == "OTA: unable to create update indicator; update check skipped");
 
     reset();
     failTask = true;
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(!WiFi.scanned && controls.restores == 2);
     assert(Serial.lastLine == "OTA: unable to start update indicator; update check skipped");
 
     reset();
     WiFi.modeWorks = false;
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(!WiFi.scanned && controls.restores == 3);
 
     reset();
     WiFi.connects = false;
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(nowMs == 10000 && WiFi.disconnected && channelRestores == 1 && urls.empty());
 
     reset();
@@ -343,13 +367,13 @@ int main() {
         std::string("https://github.com/SupStr3am/diy_mesh_intercom_esp32/releases/tag/") +
         CURRENT_FIRMWARE_VERSION;
     responses = {{302, currentRelease.c_str(), 0, ""}};
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(nowMs == 22000 && responseIndex == 1 && WiFi.disconnected && channelRestores == 1);
 
     reset();
     clockReadyAt = ~0UL;
     const int restoresBeforeTimeout = controls.restores;
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(nowMs == 30000 && urls.empty() && WiFi.disconnected && channelRestores == 1);
     assert(controls.restores == restoresBeforeTimeout + 1);
     assert(Serial.lastLine == "OTA: clock synchronization timed out; check Internet, DNS and UDP port 123");
@@ -363,7 +387,7 @@ int main() {
         CURRENT_FIRMWARE_VERSION;
     reset();
     responses = {{302, sameRelease.c_str(), 0, ""}};
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(responseIndex == 1 && !Update.started && !ESP.restarted);
 
     const std::string newerRelease =
@@ -371,7 +395,7 @@ int main() {
         std::string(version.lengths[0], '0') + ".0.0";
     reset();
     responses = {{302, newerRelease.c_str(), 0, ""}, {302, "https://example.com/image.bin", 0, ""}};
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(responseIndex == 2 && !Update.started && !ESP.restarted);
     return 0;
 #elif defined(FIRMWARE_VERSION)
@@ -380,12 +404,12 @@ int main() {
 
     reset();
     responses = {{302, "https://github.com/SupStr3am/diy_mesh_intercom_esp32/releases/tag/release-v1.2.3", 0, ""}};
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(responseIndex == 1 && !Update.started && !ESP.restarted);
 
     reset();
     responses = {{302, "https://example.com/releases/tag/release-v2.0.0", 0, ""}};
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(!Update.started && !ESP.restarted);
 
     reset();
@@ -393,7 +417,7 @@ int main() {
         {302, "https://github.com/SupStr3am/diy_mesh_intercom_esp32/releases/tag/release-v1.2.4", 0, ""},
         {302, "https://example.com/image.bin", 0, ""}
     };
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(responseIndex == 2 && !Update.started && !ESP.restarted);
 
     reset();
@@ -404,7 +428,7 @@ int main() {
     };
     observeBlockingWork = &controls;
     const int restoresBeforeUpdate = controls.restores;
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(responseIndex == 3 && Update.started && Update.ended && Update.written == 4 && ESP.restarted);
     assert(observedBlockingCalls == 4 && controls.restores == restoresBeforeUpdate + 1);
     assert(urls[1] == "https://github.com/SupStr3am/diy_mesh_intercom_esp32/releases/download/release-v1.2.4/intercom-esp32.bin");
@@ -415,7 +439,7 @@ int main() {
         {302, "https://release-assets.githubusercontent.com/path", 0, ""},
         {200, "", 10, "test", false}
     };
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(Update.started && Update.aborted && !Update.ended && !ESP.restarted);
 
     reset();
@@ -424,7 +448,7 @@ int main() {
         {302, "https://release-assets.githubusercontent.com/path", 0, ""},
         {200, "", 10, ""}
     };
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(nowMs == 10000 && Update.aborted && !Update.ended && !ESP.restarted);
 
     reset();
@@ -433,7 +457,7 @@ int main() {
         {302, "https://release-assets.githubusercontent.com/path", 0, ""},
         {200, "", 1966081, "test"}
     };
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(!Update.started && !ESP.restarted);
 
     reset();
@@ -443,6 +467,6 @@ int main() {
         {302, "https://release-assets.githubusercontent.com/path", 0, ""},
         {200, "", 4, "test"}
     };
-    FirmwareUpdater::checkAtStartup(controls);
+    FirmwareUpdater::checkAtStartup(controls, true);
     assert(Update.started && Update.aborted && !Update.ended && !ESP.restarted);
 }

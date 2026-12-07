@@ -5,7 +5,7 @@ class HardwareControls;
 
 class FirmwareUpdater {
 public:
-    static void checkAtStartup(HardwareControls& controls);
+    static void checkAtStartup(HardwareControls& controls, bool provisioningSucceeded);
 };
 
 #endif

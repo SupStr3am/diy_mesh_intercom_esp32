@@ -238,7 +238,13 @@ void checkRelease() {
 }
 }
 
-void FirmwareUpdater::checkAtStartup(HardwareControls& controls) {
+void FirmwareUpdater::checkAtStartup(HardwareControls& controls, bool provisioningSucceeded) {
+    Serial.printf("OTA: current firmware version: %s\n",
+                  CURRENT_FIRMWARE_VERSION[0] != '\0' ? CURRENT_FIRMWARE_VERSION : "(unversioned)");
+    if (!provisioningSucceeded) {
+        Serial.println("OTA: local provisioning failed; update check skipped");
+        return;
+    }
     FirmwareVersion current;
     if (!parseFirmwareVersion(CURRENT_FIRMWARE_VERSION, current)) {
         Serial.println("OTA: invalid firmware version; update check skipped");

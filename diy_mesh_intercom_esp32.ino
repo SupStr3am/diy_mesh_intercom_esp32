@@ -56,11 +56,7 @@ void setup() {
     Serial.println();
     Serial.println("ESP32 + ES8388 Intercom Mesh");
 
-    if (DeviceSettings::provisionLocal()) {
-        FirmwareUpdater::checkAtStartup(hardwareControls);
-    } else {
-        Serial.println("OTA: local provisioning failed; update check skipped");
-    }
+    FirmwareUpdater::checkAtStartup(hardwareControls, DeviceSettings::provisionLocal());
 
     if (!meshManager.init()) {
         Serial.println("MeshManager initialization failed.");

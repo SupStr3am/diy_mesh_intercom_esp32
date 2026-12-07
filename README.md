@@ -70,7 +70,7 @@ The dashboard uses HTTP, not HTTPS, and anyone connected to its AP can adjust lo
 
 ## OTA updates
 
-At startup, when battery is at least 50% and the running firmware has a valid version, the device scans for an Internet-connected Wi-Fi network named `ICUpdate` (password `icupdate`). These update-network credentials are public defaults in the firmware, not the dashboard password. The updater synchronizes time, checks the latest GitHub release, and installs a newer `intercom-esp32.bin` into the inactive OTA application slot before restarting.
+At startup, the serial monitor shows the running firmware version, even if the update check is skipped. When battery is at least 50% and the running firmware has a valid version, the device scans for an Internet-connected Wi-Fi network named `ICUpdate` (password `icupdate`). These update-network credentials are public defaults in the firmware, not the dashboard password. The updater synchronizes time, checks the latest GitHub release, and installs a newer `intercom-esp32.bin` into the inactive OTA application slot before restarting.
 
 The update network needs Internet access, working DNS, outbound UDP port 123 for time synchronization, and no captive-portal login. The LEDs animate during the check and return to normal if it completes without an update. A failed check leaves the current firmware running. The update downloads over HTTPS using the ESP32 certificate bundle; this project does not add a separate firmware-signature verification step.
 
