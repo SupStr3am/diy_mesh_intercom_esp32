@@ -1,7 +1,7 @@
 #ifndef PEER_H
 #define PEER_H
 
-#include <PCMFlowOpus.h>
+#include "RxOpusDecoder.h"
 #include "Config.h"
 #include <Arduino.h>
 
@@ -27,7 +27,7 @@ class Peer {
         bool muted = false;
 
         // Audio playback state, only touched by the audio RX task.
-        OpusDecoder* decoder = nullptr; // Created on the first received audio packet.
+        RxOpusDecoder* decoder = nullptr; // Created on the first received audio packet.
         unsigned long decoderRetryTime = 0;
         bool decoderRetryPending = false;
         bool rxPlaying = false;

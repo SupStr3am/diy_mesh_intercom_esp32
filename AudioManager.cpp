@@ -469,8 +469,8 @@ void AudioManager::processRxAudio() {
                     if (peer->decoderRetryPending && (long)(millis() - peer->decoderRetryTime) < 0) {
                         continue;
                     }
-                    peer->decoder = new (std::nothrow) OpusDecoder();
-                    if (peer->decoder == nullptr || !peer->decoder->begin(opusFormat)) {
+                    peer->decoder = new (std::nothrow) RxOpusDecoder();
+                    if (peer->decoder == nullptr || !peer->decoder->begin(opusFormat.sampleRate, opusFormat.channels)) {
                         Serial.printf("Opus decoder initialization failed (free=%u largest=%u bytes); retrying in 1s\n",
                                       (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
                                       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));

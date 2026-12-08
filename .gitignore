@@ -3,3 +3,4 @@ build
 simulator
 FirmwareBuildVersion.h
 LocalConfig.h
+plan.md
