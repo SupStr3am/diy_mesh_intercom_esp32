@@ -408,6 +408,13 @@ void AudioManager::processTxAudio() {
         }
     }
 
+    for (size_t i = 0; i < OPUS_FRAME_SAMPLES; i++){
+        int32_t amplified = static_cast<int32_t>(monoInputBuffer[i]) * AUDIO_MULTIPLIER;
+        if (amplified > 32767) amplified = 32767;
+        if (amplified < -32768) amplified = -32768;
+        monoInputBuffer[i] = static_cast<int16_t>(amplified);
+    }
+
     // Account for capture frames even when encoding fails.
     txMessage.sequence++;
     if (!meshManager.hasReachablePeers()) return;

@@ -95,8 +95,8 @@ int main() {
             assert(second.enc.frames[frame][i] == first.enc.frames[frame][i] * 2);
         }
     }
-    assert(first.enc.frames[19].back() < 30);
-    assert(first.enc.frames.back().back() == 1200);
+    assert(first.enc.frames[19].back() < 60);
+    assert(first.enc.frames.back().back() == 2400);
     assert(first.meshManager.published == 23);
 
     quiet.muted = true;
@@ -106,7 +106,7 @@ int main() {
     quiet.muted = false;
     capturedLevel = 100;
     first.processTxAudio();
-    assert(first.enc.frames.back().front() == 100);
+    assert(first.enc.frames.back().front() == 200);
     assert(first.meshManager.published == 24);
     assert(first.txMessage.sequence == 24);
     first.meshManager.reachable = false;
@@ -117,4 +117,25 @@ int main() {
     first.processTxAudio();
     assert(first.enc.frames.size() == 25 && first.meshManager.published == 25);
     assert(first.txMessage.sequence == 26);
+
+    HardwareControls minimum;
+    minimum.volume = MIN_VOLUME;
+    AudioManager silent(minimum);
+    capturedLevel = 1200;
+    silent.processTxAudio();
+    assert(std::all_of(silent.enc.frames.back().begin(), silent.enc.frames.back().end(),
+                       [](int16_t sample) { return sample == 0; }));
+
+    HardwareControls maximum;
+    maximum.volume = MAX_VOLUME;
+    AudioManager atMaximumVolume(maximum);
+    capturedLevel = 8000;
+    atMaximumVolume.processTxAudio();
+    assert(atMaximumVolume.enc.frames.back().back() == 32000);
+
+    HardwareControls loudInput;
+    AudioManager saturated(loudInput);
+    capturedLevel = 20000;
+    saturated.processTxAudio();
+    assert(saturated.enc.frames.back().back() == 32767);
 }

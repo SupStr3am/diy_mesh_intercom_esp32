@@ -30,9 +30,9 @@ static constexpr int PIN_LED_2 = 14;
 static constexpr int PIN_LED_3 = 27;
 static constexpr int PIN_BATTERY_ADC = 39;
 
-static constexpr int MIN_VOLUME = 1;
-static constexpr int MAX_VOLUME = 50;
-static constexpr int DEFAULT_VOLUME = 25;
+static constexpr int MIN_VOLUME = 0;
+static constexpr int MAX_VOLUME = 60;
+static constexpr int DEFAULT_VOLUME = 20;
 
 static constexpr int MAX_LED_BRIGHTNESS = 256;
 static constexpr unsigned long BUTTON_DEBOUNCE_MS = 5;
@@ -53,6 +53,8 @@ static constexpr unsigned long CRITICAL_BATTERY_BLINK_HALF_PERIOD_MS = 500;
 // ============================================================
 // AUDIO CONFIGURATION
 // ============================================================
+
+static constexpr int AUDIO_MULTIPLIER = 2;
 
 static constexpr uint8_t ES8388_ADDRESS = 0x10;
 static constexpr i2s_port_t I2S_PORT = I2S_NUM_0;
