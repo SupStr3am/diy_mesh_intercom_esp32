@@ -34,7 +34,7 @@ static constexpr int MIN_VOLUME = 1;
 static constexpr int MAX_VOLUME = 50;
 static constexpr int DEFAULT_VOLUME = 25;
 
-static constexpr int MAX_LED_BRIGHTNESS = 64;
+static constexpr int MAX_LED_BRIGHTNESS = 256;
 static constexpr unsigned long BUTTON_DEBOUNCE_MS = 5;
 static constexpr unsigned long MULTI_PRESS_WINDOW_MS = 500; // Max gap between encoder presses of one sequence.
 static constexpr unsigned long VOLUME_VIEW_MS = 5000;       // Volume mode timeout after entering it.
