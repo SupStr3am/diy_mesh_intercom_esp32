@@ -4,6 +4,7 @@
 #include "DashboardEncoding.h"
 #include "Config.h"
 #include "DeviceSettings.h"
+#include "FirmwareVersion.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_heap_caps.h>
@@ -278,13 +279,16 @@ esp_err_t WebDashboard::serveStatus(httpd_req_t* request) {
     portENTER_CRITICAL(&dashboard->snapshotMux);
     current = dashboard->snapshot;
     portEXIT_CRITICAL(&dashboard->snapshotMux);
+    FirmwareVersion version;
+    const char* firmware = runningFirmwareVersion();
+    if (!parseFirmwareVersion(firmware, version)) firmware = firmware[0] ? "invalid" : "unversioned";
     char json[448];
     // Memory figures let the heap be checked from a phone when no serial console is reachable.
     const int length = snprintf(json, sizeof(json),
         "{\"mac\":\"%s\",\"channel\":%u,\"output\":%d,\"mic\":%d,"
         "\"minVolume\":%d,\"maxVolume\":%d,\"muted\":%s,\"battery\":%d,\"batteryAge\":%lu,\"uptime\":%lu,"
         "\"heapFree\":%u,\"heapLargest\":%u,\"heapMinFree\":%u,\"txStackFree\":%u,\"rxStackFree\":%u,"
-        "\"peers\":%d,\"decoderFailures\":%lu}",
+        "\"peers\":%d,\"decoderFailures\":%lu,\"firmware\":\"%s\"}",
         current.mac, current.channel, current.outputVolume, current.micVolume, MIN_VOLUME, MAX_VOLUME,
         current.muted ? "true" : "false", current.batteryPercentage,
         (unsigned long)current.batteryAgeSeconds, (unsigned long)current.uptimeSeconds,
@@ -293,7 +297,7 @@ esp_err_t WebDashboard::serveStatus(httpd_req_t* request) {
         (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
         (unsigned)uxTaskGetStackHighWaterMark(g_audioTaskHandle),
         (unsigned)uxTaskGetStackHighWaterMark(g_audioRxTaskHandle),
-        dashboard->mesh->getPeerCount(), (unsigned long)g_decoderFailures);
+        dashboard->mesh->getPeerCount(), (unsigned long)g_decoderFailures, firmware);
     if (length < 0 || static_cast<size_t>(length) >= sizeof(json)) {
         Serial.println("Dashboard: status response overflow");
         return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Status unavailable");

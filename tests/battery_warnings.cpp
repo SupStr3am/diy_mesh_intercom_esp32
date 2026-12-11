@@ -161,4 +161,62 @@ int main() {
         clockMs = start + 5500; controls.update(); leds(0);
         clockMs = start + 6000; controls.update(); leds(MAX_LED_BRIGHTNESS);
     }
+    {
+        reset(80);
+        HardwareControls controls;
+        controls.init();
+        for (int i = 0; i < 4; ++i) {
+            inputs[PIN_ENCODER_SW] = LOW;
+            clockMs = 100 + i * 100; controls.update();
+            clockMs += BUTTON_DEBOUNCE_MS; controls.update();
+            if (i == 0) assert(outputs[PIN_LED_1] > outputs[PIN_LED_3]);
+            if (i == 1) assert(outputs[PIN_LED_3] > outputs[PIN_LED_1]);
+            if (i == 2) leds(MAX_LED_BRIGHTNESS);
+            assert(!controls.takeWebToggleRequest());
+            inputs[PIN_ENCODER_SW] = HIGH;
+            clockMs += 20; controls.update();
+            clockMs += BUTTON_DEBOUNCE_MS; controls.update();
+        }
+        clockMs += MULTI_PRESS_WINDOW_MS + 1;
+        inputs[PIN_ENCODER_SW] = LOW; controls.update();
+        clockMs += BUTTON_DEBOUNCE_MS; controls.update();
+        const unsigned long pressedAt = clockMs;
+        clockMs = pressedAt + WEB_TOGGLE_HOLD_MS - 1; controls.update();
+        assert(!controls.takeWebToggleRequest());
+        clockMs++; controls.update();
+        assert(controls.takeWebToggleRequest());
+        clockMs += WEB_TOGGLE_HOLD_MS; controls.update();
+        assert(!controls.takeWebToggleRequest());
+        inputs[PIN_ENCODER_SW] = HIGH; controls.update();
+        clockMs += BUTTON_DEBOUNCE_MS; controls.update();
+        inputs[PIN_ENCODER_SW] = LOW; controls.update();
+        clockMs += BUTTON_DEBOUNCE_MS; controls.update();
+        clockMs += WEB_TOGGLE_HOLD_MS; controls.update();
+        assert(controls.takeWebToggleRequest());
+    }
+    {
+        reset(80, ULONG_MAX - 3000);
+        HardwareControls controls;
+        controls.init();
+        inputs[PIN_ENCODER_SW] = LOW; controls.update();
+        clockMs += BUTTON_DEBOUNCE_MS; controls.update();
+        clockMs += WEB_TOGGLE_HOLD_MS - 1; controls.update();
+        assert(!controls.takeWebToggleRequest());
+        inputs[PIN_ENCODER_SW] = HIGH;
+        clockMs++; controls.update();
+        clockMs += BUTTON_DEBOUNCE_MS; controls.update();
+        assert(!controls.takeWebToggleRequest());
+        inputs[PIN_ENCODER_SW] = LOW; controls.update();
+        clockMs += BUTTON_DEBOUNCE_MS; controls.update();
+        clockMs += WEB_TOGGLE_HOLD_MS; controls.update();
+        assert(controls.takeWebToggleRequest());
+    }
+    {
+        reset(80);
+        inputs[PIN_ENCODER_SW] = LOW;
+        HardwareControls controls;
+        controls.init();
+        clockMs = WEB_TOGGLE_HOLD_MS + 100; controls.update();
+        assert(!controls.takeWebToggleRequest());
+    }
 }

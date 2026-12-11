@@ -16,13 +16,7 @@
 #include <time.h>
 
 namespace {
-#ifdef FIRMWARE_VERSION
-constexpr const char* CURRENT_FIRMWARE_VERSION = FIRMWARE_VERSION;
-#elif defined(LOCAL_FIRMWARE_VERSION)
-constexpr const char* CURRENT_FIRMWARE_VERSION = LOCAL_FIRMWARE_VERSION;
-#else
-constexpr const char* CURRENT_FIRMWARE_VERSION = "";
-#endif
+const char* const CURRENT_FIRMWARE_VERSION = runningFirmwareVersion();
 constexpr char UPDATE_SSID[] = "ICUpdate";
 constexpr char UPDATE_PASSWORD[] = "icupdate";
 constexpr char RELEASE_URL[] = "https://github.com/SupStr3am/diy_mesh_intercom_esp32/releases/latest";

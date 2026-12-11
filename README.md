@@ -29,7 +29,9 @@ Press the encoder button in quick succession (at most 500 ms between presses):
 | 1 | Show output volume; turn the encoder to adjust |
 | 2 | Show microphone gain; turn the encoder to adjust |
 | 3 | Show battery level |
-| 4 | Toggle the dashboard access point |
+
+Hold the encoder button for 5 seconds to toggle the dashboard access point.
+The first press still selects output volume immediately.
 
 Volumes range from 1 to 50 and are saved in persistent storage. The three LEDs show a volume bar, mirrored for microphone gain. Battery LEDs 3, 2, and 1 light at 25%, 50%, and 75%, respectively. The physical mute switch mutes the microphone; startup, mute, and unmute play short tones. Dashboard activation flashes the LEDs.
 
@@ -62,9 +64,9 @@ The previous dashboard password was tracked in Git history: **replace it**, even
 
 ## Dashboard
 
-Press the encoder four times to enable the AP. Connect to `IC_` followed by the device MAC address using the provisioned password, then open the captive portal or the address printed in the serial monitor. Only one Wi-Fi client is allowed.
+Hold the encoder button for 5 seconds to enable the AP. Connect to `IC_` followed by the device MAC address using the provisioned password, then open the captive portal or the address printed in the serial monitor. Only one Wi-Fi client is allowed.
 
-The local view shows battery, microphone state, channel, uptime, MAC address, and adjustable output and microphone volumes. The network view and topology map show discovered nodes and their most recently advertised status; stale or incomplete data is indicated. Network status is read-only. Press four times again to disable the dashboard.
+The local view shows battery, microphone state, channel, uptime, MAC address, running firmware version, adjustable volumes, and memory/audio diagnostics for the connected device. Heap and stack values are in bytes; stack headroom is the minimum observed since boot, and decoder initialization failures are counted since boot. These are not a complete error log. The network view and topology map show discovered nodes and their most recently advertised status; stale or incomplete data is indicated. Network status is read-only. Hold the encoder button for 5 seconds again to disable the dashboard.
 
 The dashboard uses HTTP, not HTTPS, and anyone connected to its AP can adjust local volumes. ESP-NOW mesh traffic is not encrypted. Use a unique password and do not rely on the system for confidential communication.
 
@@ -74,7 +76,7 @@ At startup, the serial monitor shows the running firmware version, even if the u
 
 The update network needs Internet access, working DNS, outbound UDP port 123 for time synchronization, and no captive-portal login. The LEDs animate during the check and return to normal if it completes without an update. A failed check leaves the current firmware running. The update downloads over HTTPS using the ESP32 certificate bundle; this project does not add a separate firmware-signature verification step.
 
-GitHub release tags must be `release-vMAJOR.MINOR.PATCH`. The release workflow embeds the tag, builds with the OTA partition scheme, checks the application slot size, and publishes the application and USB-flashing images.
+GitHub release tags must be `release-vMAJOR.MINOR.PATCH`. The release workflow embeds the tag, builds with the OTA partition scheme, checks the application slot size, and publishes the application and USB-flashing images. An OTA update does not edit `LocalConfig.h`: the running image uses the version embedded in that image. Every eligible startup still performs an update check even if the image is current; scanning, connecting, and clock synchronization can delay startup without an update being installed.
 
 ## Mesh and audio
 
@@ -94,5 +96,5 @@ If your shell does not expand wildcards, pass the test filenames individually. T
 
 - Use the serial monitor at **115200 baud** for initialization, OTA, mesh, audio, and dashboard diagnostics.
 - If OTA is skipped, check the local baseline version, battery reading, update network, and partition scheme. A release must be newer than the running baseline.
-- If the dashboard will not start, verify local provisioning, password format, free heap, and the serial error; enable it with four quick presses.
+- If the dashboard will not start, verify local provisioning, password format, free heap, and the serial error; enable it by holding the encoder button for 5 seconds.
 - If nodes disconnect or audio fails, check power, headset/codec wiring, Wi-Fi channel and radio range, then test one node, two nodes, and a third joining. Record serial errors and dashboard heap/channel diagnostics for investigation.

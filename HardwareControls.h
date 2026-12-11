@@ -6,7 +6,7 @@
 #include <Preferences.h>
 
 // Rotary encoder (volume), encoder push button (1 press: output volume, 2 presses: mic volume,
-// 3 presses: battery level, 4 presses: web access point), mute button and 3 status LEDs.
+// 3 presses: battery level, 5-second hold: toggle web access point), mute button and 3 status LEDs.
 // The encoder only changes a volume while its mode is active (see DisplayMode).
 // Call init() once in setup() and update() as often as possible from loop().
 class HardwareControls {
@@ -52,6 +52,8 @@ class HardwareControls {
         bool lastEncoderButton = HIGH;
         bool encoderButtonChanging = false;
         unsigned long encoderButtonChangeTime = 0;
+        bool encoderHoldArmed = false;
+        unsigned long encoderHoldStart = 0;
 
         bool lastMuteButton = HIGH;
         bool muteButtonChanging = false;

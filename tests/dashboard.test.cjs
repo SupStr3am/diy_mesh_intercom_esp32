@@ -54,7 +54,7 @@ async function dashboard() {
   vm.runInContext(page.match(/<script>([\s\S]*?)<\/script>/)[1], context);
   await vm.runInContext("Promise.all([refresh(), refreshTopology()])", context);
   return {
-    get, topology, context,
+    get, local, topology, context,
     showNetwork() { get("networkViewTab").checked = true; get("networkViewTab").listeners.change(); },
     advance(ms) { now += ms; vm.runInContext("renderNetwork()", context); },
     async failUpdates() {
@@ -63,6 +63,26 @@ async function dashboard() {
     }
   };
 }
+
+test("local diagnostics show byte values and missing data without inventing zeroes", async () => {
+  const d = await dashboard();
+  assert.equal(d.get("heapFree").textContent, "--");
+  assert.equal(d.get("decoderFailures").textContent, "--");
+  Object.assign(d.local, {
+    firmware: "release-v1.2.3", heapFree: 100000, heapLargest: 30000,
+    heapMinFree: 80000, txStackFree: 2048, rxStackFree: 4096,
+    peers: 4, decoderFailures: 0
+  });
+  await vm.runInContext("refresh()", d.context);
+  assert.equal(d.get("firmware").textContent, "release-v1.2.3");
+  assert.equal(d.get("heapFree").textContent, "100000 B");
+  assert.equal(d.get("heapLargest").textContent, "30000 B");
+  assert.equal(d.get("heapMinFree").textContent, "80000 B");
+  assert.equal(d.get("txStackFree").textContent, "2048 B");
+  assert.equal(d.get("rxStackFree").textContent, "4096 B");
+  assert.equal(d.get("peers").textContent, "4");
+  assert.equal(d.get("decoderFailures").textContent, "0");
+});
 
 test("network switch shows read-only local, remote and discovered-neighbor cards", async () => {
   const d = await dashboard();

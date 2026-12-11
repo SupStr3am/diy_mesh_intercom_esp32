@@ -80,7 +80,18 @@ footer{color:#85898e;font-size:.75rem;line-height:1.6;margin-top:24px}
 <section class="card"><div class="label">Battery</div><div id="battery" class="value">--</div></section>
 <section class="card wide"><div class="row"><span class="label">Device MAC</span><span class="reading" id="mac">--</span></div>
 <div class="row"><span class="label">Wi-Fi channel</span><span class="reading" id="channel">--</span></div>
-<div class="row"><span class="label">Uptime</span><span class="reading" id="uptime">--</span></div></section>
+<div class="row"><span class="label">Uptime</span><span class="reading" id="uptime">--</span></div>
+<div class="row"><span class="label">Firmware</span><span class="reading" id="firmware">--</span></div></section>
+<section class="card wide"><div class="label">Memory &amp; audio diagnostics</div>
+<div class="note">Local device only; stack values are minimum free space since boot.</div>
+<div class="row"><span class="label">Free heap</span><span class="reading" id="heapFree">--</span></div>
+<div class="row"><span class="label">Largest free block</span><span class="reading" id="heapLargest">--</span></div>
+<div class="row"><span class="label">Minimum free heap</span><span class="reading" id="heapMinFree">--</span></div>
+<div class="row"><span class="label">TX stack headroom</span><span class="reading" id="txStackFree">--</span></div>
+<div class="row"><span class="label">RX stack headroom</span><span class="reading" id="rxStackFree">--</span></div>
+<div class="row"><span class="label">Known peers</span><span class="reading" id="peers">--</span></div>
+<div class="row"><span class="label">Decoder initialization failures</span><span class="reading" id="decoderFailures">--</span></div>
+<div class="note">Decoder failures are counted since boot; zero does not rule out other errors.</div></section>
 </div>
 <div id="networkView" hidden>
 <div class="note network-note" id="networkNote" role="status">Loading network status...</div>
@@ -230,6 +241,10 @@ async function refresh(){
   $("mute").textContent=d.muted?"Muted":"Live"; $("mute").className="value small-value "+(d.muted?"red":"green");
   $("battery").textContent=d.battery<0?"--":d.battery+"%";
   $("mac").textContent=d.mac; localMac=d.mac; $("channel").textContent=d.channel; $("uptime").textContent=duration(d.uptime);
+  $("firmware").textContent=d.firmware??"--";
+  for(const key of ["heapFree","heapLargest","heapMinFree","txStackFree","rxStackFree"])
+   $(key).textContent=Number.isFinite(d[key])?d[key]+" B":"--";
+  for(const key of ["peers","decoderFailures"])$(key).textContent=Number.isFinite(d[key])?String(d[key]):"--";
   $("connection").className="badge live"; $("connection").innerHTML='<span class="dot"></span>Live';
  }catch(e){localError=true;$("connection").className="badge offline";$("connection").innerHTML='<span class="dot"></span>Disconnected'}
  renderNetwork();

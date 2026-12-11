@@ -235,6 +235,12 @@ void HardwareControls::updateEncoderButton() {
 
     if (button == lastEncoderButton) {
         encoderButtonChanging = false;
+        if (button == LOW && encoderHoldArmed &&
+            millis() - encoderHoldStart >= WEB_TOGGLE_HOLD_MS) {
+            encoderHoldArmed = false;
+            pressCount = 0;
+            webToggleRequested = true;
+        }
         return;
     }
 
@@ -253,6 +259,8 @@ void HardwareControls::updateEncoderButton() {
 
     if (button == LOW) {
         const unsigned long now = millis();
+        encoderHoldStart = now;
+        encoderHoldArmed = true;
         if (now - lastPressTime > MULTI_PRESS_WINDOW_MS) {
             pressCount = 0;
         }
@@ -261,16 +269,16 @@ void HardwareControls::updateEncoderButton() {
             pressCount++;
         }
 
-        // Each press acts immediately; presses beyond 4 are ignored.
+        // Each press acts immediately; presses beyond 3 are ignored.
         if (pressCount == 1) {
             enterMode(DisplayMode::OutputVolume);
         } else if (pressCount == 2) {
             enterMode(DisplayMode::MicVolume);
         } else if (pressCount == 3) {
             showBattery();
-        } else if (pressCount == 4) {
-            webToggleRequested = true;
         }
+    } else {
+        encoderHoldArmed = false;
     }
 }
 

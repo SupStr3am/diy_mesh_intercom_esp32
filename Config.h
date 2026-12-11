@@ -37,6 +37,7 @@ static constexpr int DEFAULT_VOLUME = 20;
 static constexpr int MAX_LED_BRIGHTNESS = 256;
 static constexpr unsigned long BUTTON_DEBOUNCE_MS = 5;
 static constexpr unsigned long MULTI_PRESS_WINDOW_MS = 500; // Max gap between encoder presses of one sequence.
+static constexpr unsigned long WEB_TOGGLE_HOLD_MS = 5000;
 static constexpr unsigned long VOLUME_VIEW_MS = 5000;       // Volume mode timeout after entering it.
 static constexpr unsigned long VOLUME_ACTIVE_MS = 2000;     // Volume mode timeout after the last encoder turn.
 static constexpr unsigned long BATTERY_SHOW_MS = 5000;

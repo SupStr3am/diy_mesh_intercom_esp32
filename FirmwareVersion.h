@@ -12,6 +12,16 @@
 #include <LocalConfig.h>
 #endif
 
+inline const char* runningFirmwareVersion() {
+#ifdef FIRMWARE_VERSION
+    return FIRMWARE_VERSION;
+#elif defined(LOCAL_FIRMWARE_VERSION)
+    return LOCAL_FIRMWARE_VERSION;
+#else
+    return "";
+#endif
+}
+
 struct FirmwareVersion {
     const char* parts[3];
     size_t lengths[3];
