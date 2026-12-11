@@ -10,6 +10,8 @@ public:
                 uint32_t attackSamples, uint32_t releaseSamples, uint16_t minimumGainQ15);
     void reset();
     void process(int16_t* samples, size_t count, bool enabled);
+    // True once the gate has closed and finished ramping down to its minimum gain.
+    bool isIdle() const { return !open && rampRemaining == 0; }
 
 private:
     void startRamp(int32_t target, uint32_t samples);

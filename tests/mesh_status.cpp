@@ -34,6 +34,12 @@ esp_err_t esp_now_register_recv_cb(esp_now_recv_cb_t callback) {
 }
 esp_err_t esp_now_add_peer(const esp_now_peer_info_t*) { return failAdd ? 1 : ESP_OK; }
 esp_err_t esp_now_del_peer(const uint8_t*) { return ESP_OK; }
+static int rateConfigs = 0;
+esp_err_t esp_now_set_peer_rate_config(const uint8_t*, esp_now_rate_config_t* config) {
+    assert(config->rate == WIFI_PHY_RATE_12M);
+    ++rateConfigs;
+    return ESP_OK;
+}
 esp_err_t esp_now_send(const uint8_t* destination, const uint8_t* data, size_t length) {
     sent.assign(data, data + length);
     mac_addr mac;
@@ -98,6 +104,58 @@ int main(int argc, char** argv) {
         return 0;
     }
     assert(mesh.init());
+    assert(rateConfigs == 1);
+    if (argc > 1 && strcmp(argv[1], "neighbor") == 0) {
+        // Frames relayed by R reveal R as a direct neighbour, but not the original source X.
+        mac_addr relay, origin;
+        memset(relay.bytes, 0x51, 6);
+        memset(origin.bytes, 0x52, 6);
+        lsa_message advert = {};
+        advert.output_volume = 10;
+        advert.mic_volume = 20;
+        memcpy(advert.source_mac, origin.bytes, 6);
+        esp_now_recv_info_t info = {};
+        info.src_addr = relay.bytes;
+        receiveCallback(&info, reinterpret_cast<const uint8_t*>(&advert), sizeof(advert));
+        TestSnapshot snapshot;
+        getSnapshot(mesh, snapshot);
+        assert(snapshot.count == 2 && rateConfigs == 3);
+        for (int i = 0; i < snapshot.count; ++i) {
+            const bool isRelay = memcmp(snapshot.nodes[i].mac.bytes, relay.bytes, 6) == 0;
+            assert(snapshot.nodes[i].direct == isRelay);
+        }
+        // Audio addressed to another node still refreshes the relay's direct link.
+        struct_message audio = {};
+        memcpy(audio.source_mac, origin.bytes, 6);
+        memset(audio.destination_mac, 0x77, 6);
+        audio.ttl = 3;
+        clockMs += DIRECT_PEER_TIMEOUT_MS - 1;
+        receiveCallback(&info, reinterpret_cast<const uint8_t*>(&audio), sizeof(audio));
+        clockMs += DIRECT_PEER_TIMEOUT_MS - 1;
+        mesh.maintainDirectPeers();
+        getSnapshot(mesh, snapshot);
+        for (int i = 0; i < snapshot.count; ++i) {
+            if (memcmp(snapshot.nodes[i].mac.bytes, relay.bytes, 6) == 0) assert(snapshot.nodes[i].direct);
+        }
+        return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "jitter") == 0) {
+        mac_addr mac;
+        memset(mac.bytes, 0x61, 6);
+        Peer peer(mac, true);
+        struct_message in = {};
+        for (uint16_t i = 0; i < 20; ++i) {
+            in.sequence = i;
+            peer.pushRxMessage(in);
+        }
+        assert(peer.rxQueueCount() == RX_RING_SLOTS - 1);
+        struct_message out = {};
+        assert(peer.popRxMessage(out));
+        // The newest packets survive and the queue is cut back to the target depth.
+        assert(out.sequence == 20 - RX_JITTER_TARGET_PACKETS);
+        assert(peer.rxQueueCount() == RX_JITTER_TARGET_PACKETS - 1);
+        return 0;
+    }
     if (argc > 1 && strcmp(argv[1], "overflow") == 0) {
         lsa_message node = {};
         node.output_volume = 10;

@@ -22,6 +22,35 @@ MeshDiagnostics MeshManager::diagnostics = {};
 namespace {
 unsigned long lastAudioErrorLog = 0;
 bool audioErrorLogged = false;
+constexpr wifi_phy_rate_t ESPNOW_PHY_RATE = WIFI_PHY_RATE_12M;
+}
+
+// ESP-NOW defaults to 1 Mbit/s, where a 235-byte audio frame occupies the channel for about 3 ms.
+// Four devices already saturate that, so health messages are lost and nodes appear to disconnect.
+void MeshManager::applyEspNowRate(const uint8_t* peerAddress) {
+    esp_now_rate_config_t rate = {};
+    rate.phymode = WIFI_PHY_MODE_11G;
+    rate.rate = ESPNOW_PHY_RATE;
+    rate.ersu = false;
+    rate.dcm = false;
+    const esp_err_t result = esp_now_set_peer_rate_config(peerAddress, &rate);
+    if (result != ESP_OK) Serial.printf("ESP-NOW rate config failed: %d\n", static_cast<int>(result));
+}
+
+// Any frame received from a neighbour proves a direct link, not only health messages.
+void MeshManager::noteDirectNeighbor(const uint8_t* mac) {
+    if (mac == nullptr) return;
+    mac_addr neighbor;
+    memcpy(neighbor.bytes, mac, sizeof(neighbor.bytes));
+    if (memcmp(neighbor.bytes, DEVICE_MAC.bytes, sizeof(neighbor.bytes)) == 0) return;
+    const bool newPeer = getPeer(neighbor) == nullptr;
+    Peer* peer = addPeer(neighbor, true);
+    if (peer == nullptr) return;
+    portENTER_CRITICAL(&topologyMux);
+    const bool becameDirect = peer->markDirect();
+    updateTopologyLocked(*peer);
+    portEXIT_CRITICAL(&topologyMux);
+    if (becameDirect || newPeer) compileShortestNextHopPaths();
 }
 
 void MeshManager::sendAudio(const uint8_t* destination, const struct_message& message) {
@@ -99,22 +128,12 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
         portENTER_CRITICAL(&topologyMux);
         ++diagnostics.healthReceived;
         portEXIT_CRITICAL(&topologyMux);
-        mac_addr srcMac;
-        memcpy(srcMac.bytes, info->src_addr, sizeof(srcMac.bytes));
-        const bool newPeer = instance->getPeer(srcMac) == nullptr;
-        Peer* peer = instance->addPeer(srcMac, true);
-        if (peer == nullptr) {
-            return;
-        }
-        portENTER_CRITICAL(&topologyMux);
-        const bool becameDirect = peer->processDirectHealthMessage(*(health_message*)data);
-        updateTopologyLocked(*peer);
-        portEXIT_CRITICAL(&topologyMux);
-        if (becameDirect || newPeer) {
-            instance->compileShortestNextHopPaths();
-        }
+        instance->noteDirectNeighbor(info->src_addr);
         return;
     }
+
+    // The transmitter of any other frame (audio, LSA, forwarded or not) is a direct neighbour too.
+    instance->noteDirectNeighbor(info->src_addr);
 
     // Handle LSA messages
     if (len == (int)sizeof(lsa_message)){
@@ -234,6 +253,7 @@ bool MeshManager::init() {
         esp_now_deinit();
         return false;
     }
+    applyEspNowRate(BROADCAST_MAC);
 
     healthMessage.sequence = 0;
     memcpy(healthMessage.source_mac, DEVICE_MAC.bytes, sizeof(mac_addr));
@@ -282,6 +302,7 @@ Peer* MeshManager::addPeer(mac_addr mac, bool direct) {
         delete peer;
         return nullptr;
     }
+    applyEspNowRate(peer->macAddress);
 
     portENTER_CRITICAL(&topologyMux);
     const bool inserted = topologyCount < MAX_TOPOLOGY_NODES;

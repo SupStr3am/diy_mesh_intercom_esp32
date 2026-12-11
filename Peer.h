@@ -31,6 +31,7 @@ class Peer {
         unsigned long decoderRetryTime = 0;
         bool decoderRetryPending = false;
         bool rxPlaying = false;
+        unsigned long lastAudioTime = 0;
         uint8_t plcFramesLeft = 0;
         bool rxSequenceValid = false;
         uint16_t rxExpectedSequence = 0;
@@ -41,6 +42,7 @@ class Peer {
         int rxQueueCount();
         bool pushRxMessage(struct_message &in);
         // Returns true if the peer just became directly reachable.
+        bool markDirect();
         bool processDirectHealthMessage(health_message &msg);
 };
 

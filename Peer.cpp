@@ -13,6 +13,18 @@ bool Peer::popRxMessage(struct_message &out) {
 
     portENTER_CRITICAL(&rxRingMux);
 
+    int queued = (int)rxHead - (int)rxTail;
+    if (queued < 0) queued += RX_RING_SLOTS;
+    if (queued > RX_JITTER_MAX_PACKETS) {
+        // Latency crept up (burst or clock drift): skip the oldest audio instead of playing it late.
+        while (queued > RX_JITTER_TARGET_PACKETS) {
+            rxRing[rxTail].full = false;
+            rxTail = (rxTail + 1) % RX_RING_SLOTS;
+            --queued;
+        }
+        rxSequenceValid = false;
+    }
+
     while (rxTail != rxHead && rxRing[rxTail].full) {
         const struct_message &message = rxRing[rxTail].msg;
         if (rxSequenceValid) {
@@ -63,8 +75,10 @@ bool Peer::pushRxMessage(struct_message &in) {
 
     uint8_t nextHead = (rxHead + 1) % RX_RING_SLOTS;
     if (nextHead == rxTail){
-        portEXIT_CRITICAL(&rxRingMux);
-        return false;
+        // Full: discard the oldest packet so the newest audio is kept.
+        rxRing[rxTail].full = false;
+        rxTail = (rxTail + 1) % RX_RING_SLOTS;
+        rxSequenceValid = false;
     }
 
     rxRing[rxHead].full = false;
@@ -76,10 +90,15 @@ bool Peer::pushRxMessage(struct_message &in) {
     return true;
 }
 
-bool Peer::processDirectHealthMessage(health_message &msg) {
+bool Peer::markDirect() {
     const bool becameDirect = !isDirect;
     lastDirectMessageTimestamp = millis();
     isDirect = true;
     memcpy(nextHopTo, macAddress, sizeof(nextHopTo));
     return becameDirect;
+}
+
+bool Peer::processDirectHealthMessage(health_message &msg) {
+    (void)msg;
+    return markDirect();
 }

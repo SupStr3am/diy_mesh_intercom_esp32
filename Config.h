@@ -95,6 +95,19 @@ static constexpr unsigned long STARTUP_SOUND_DELAY_MS = 250;
 static constexpr int RX_JITTER_WARMUP_PACKETS = 2;
 static constexpr int RX_RING_SLOTS = 12;
 static constexpr uint8_t RX_PLC_MAX_FRAMES = 3; // Concealment frames generated after the last packet of a talker.
+// Queued packets above the maximum are dropped down to the target, which bounds latency after bursts.
+static constexpr int RX_JITTER_MAX_PACKETS = 5;
+static constexpr int RX_JITTER_TARGET_PACKETS = 2;
+static_assert(RX_JITTER_TARGET_PACKETS >= RX_JITTER_WARMUP_PACKETS &&
+              RX_JITTER_MAX_PACKETS > RX_JITTER_TARGET_PACKETS &&
+              RX_JITTER_MAX_PACKETS < RX_RING_SLOTS, "Invalid jitter buffer limits");
+// An Opus decoder costs about 20 KB of heap; talkers that stay silent this long release theirs.
+static constexpr unsigned long RX_DECODER_IDLE_MS = 3000;
+// Do not transmit while the microphone expander has been closed (background noise only).
+#ifndef TX_SILENCE_SUPPRESSION_ENABLED
+#define TX_SILENCE_SUPPRESSION_ENABLED 1
+#endif
+static constexpr bool TX_SILENCE_SUPPRESSION = TX_SILENCE_SUPPRESSION_ENABLED != 0;
 
 // ============================================================
 // ESPNOW / MESH CONFIGURATION
@@ -108,7 +121,8 @@ static constexpr uint8_t BROADCAST_MAC[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
 static constexpr uint8_t TTL = 5;
 extern mac_addr DEVICE_MAC; // Set to the device's actual MAC address at runtime (defined in MeshManager.cpp).
 static constexpr int MAX_LSA_PEERS = 39; // Max direct peers advertised within the ESP-NOW payload limit.
-static constexpr unsigned long DIRECT_PEER_TIMEOUT_MS = 2000;
+// Any frame heard from a neighbour refreshes it, so this only needs to ride out brief radio gaps.
+static constexpr unsigned long DIRECT_PEER_TIMEOUT_MS = 3000;
 static constexpr unsigned long HEALTH_MESSAGE_INTERVAL_MS = 500;
 static constexpr unsigned long LSA_MESSAGE_INTERVAL_MS = 5000;
 static constexpr unsigned long LSA_STATUS_STALE_MS = 30000;

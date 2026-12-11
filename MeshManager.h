@@ -50,6 +50,8 @@ class MeshManager {
         static MeshDiagnostics diagnostics;
         static void updateTopologyLocked(Peer& peer);
         static void sendAudio(const uint8_t* destination, const struct_message& message);
+        static void applyEspNowRate(const uint8_t* peerAddress);
+        void noteDirectNeighbor(const uint8_t* mac);
     public:
         MeshManager();
         bool init();

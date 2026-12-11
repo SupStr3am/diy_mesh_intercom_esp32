@@ -10,6 +10,7 @@
 
 TaskHandle_t g_audioTaskHandle = nullptr;
 TaskHandle_t g_audioRxTaskHandle = nullptr;
+volatile uint32_t g_decoderFailures = 0;
 
 MeshManager meshManager;
 AudioManager audioManager(meshManager);

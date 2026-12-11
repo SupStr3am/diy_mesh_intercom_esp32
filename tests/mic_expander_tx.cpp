@@ -82,6 +82,25 @@ static void capture(AudioManager& manager) {
 }
 
 int main() {
+#if TX_SILENCE_SUPPRESSION_ENABLED
+    // Background noise stops being transmitted once the gate has closed; speech resumes it at once.
+    HardwareControls controls;
+    AudioManager manager(controls);
+    capturedLevel = 1200;
+    for (int i = 0; i < 3; ++i) manager.processTxAudio();
+    assert(manager.meshManager.published == 3);
+    capturedLevel = 100;
+    for (int i = 0; i < 30; ++i) manager.processTxAudio();
+    const size_t atSilence = manager.meshManager.published;
+    assert(atSilence > 3 && atSilence < 33);
+    for (int i = 0; i < 5; ++i) manager.processTxAudio();
+    assert(manager.meshManager.published == atSilence);
+    assert(manager.txMessage.sequence == 38);
+    capturedLevel = 1200;
+    manager.processTxAudio();
+    assert(manager.meshManager.published == atSilence + 1);
+    return 0;
+#endif
     HardwareControls quiet;
     HardwareControls loud;
     loud.volume = DEFAULT_VOLUME * 2;

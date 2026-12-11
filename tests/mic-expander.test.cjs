@@ -20,9 +20,11 @@ test("microphone expander and transmit integration", () => {
     const end = source.indexOf("void AudioManager::processRxAudio()", start);
     assert.ok(start >= 0 && end > start, "audio transmit handler not found");
     fs.writeFileSync(path.join(dir, "mic_expander_tx.inc"), source.slice(start, end));
-    for (const name of ["mic_expander.cpp", "mic_expander_tx.cpp"]) {
-      const exe = path.join(dir, name + ".exe");
-      const build = spawnSync("g++", ["-std=c++11", "-Wall", "-Wextra", "-Werror",
+    for (const [name, defines] of [["mic_expander.cpp", []],
+                                    ["mic_expander_tx.cpp", ["-DTX_SILENCE_SUPPRESSION_ENABLED=0"]],
+                                    ["mic_expander_tx.cpp", ["-DTX_SILENCE_SUPPRESSION_ENABLED=1"]]]) {
+      const exe = path.join(dir, name + defines.join("") + ".exe");
+      const build = spawnSync("g++", ["-std=c++11", "-Wall", "-Wextra", "-Werror", ...defines,
         "-I", dir, path.join(root, "MicExpander.cpp"),
         path.join(__dirname, name), "-o", exe], { encoding: "utf8" });
       assert.equal(build.status, 0, build.stderr || build.error?.message);

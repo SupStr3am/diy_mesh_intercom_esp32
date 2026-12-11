@@ -14,6 +14,7 @@ int16_t AudioManager::monoInputBuffer[OPUS_FRAME_SAMPLES];
 int16_t AudioManager::monoDecodedBuffer[OPUS_FRAME_SAMPLES];
 int32_t AudioManager::mixBuffer[OPUS_FRAME_SAMPLES];
 uint8_t AudioManager::opusPacket[OPUS_PACKET_CAPACITY];
+extern volatile uint32_t g_decoderFailures;
 
 struct_message AudioManager::txMessage = {};
 struct_message AudioManager::rxWorkMessage = {};
@@ -395,7 +396,10 @@ void AudioManager::processTxAudio() {
         return;
     }
 
+    const bool idleBefore = micExpander.isIdle();
     micExpander.process(monoInputBuffer, OPUS_FRAME_SAMPLES, MIC_EXPANDER_ENABLED);
+    // A frame that starts and ends in the closed state holds only background noise.
+    const bool silent = TX_SILENCE_SUPPRESSION && MIC_EXPANDER_ENABLED && idleBefore && micExpander.isIdle();
 
     if (controls != nullptr) {
         // Mic gain in Q8: the default volume is unity gain.
@@ -417,7 +421,7 @@ void AudioManager::processTxAudio() {
 
     // Account for capture frames even when encoding fails.
     txMessage.sequence++;
-    if (!meshManager.hasReachablePeers()) return;
+    if (silent || !meshManager.hasReachablePeers()) return;
 
     const size_t packetBytes = enc.encodeFrame(
         monoInputBuffer,
@@ -459,6 +463,11 @@ void AudioManager::processRxAudio() {
         }
 
         if (!peer->rxPlaying) {
+            if (peer->decoder != nullptr && millis() - peer->lastAudioTime >= RX_DECODER_IDLE_MS) {
+                // Talkers are intermittent; give the decoder heap back until they speak again.
+                delete peer->decoder;
+                peer->decoder = nullptr;
+            }
             if (peer->rxQueueCount() < RX_JITTER_WARMUP_PACKETS) {
                 continue;
             }
@@ -483,11 +492,13 @@ void AudioManager::processRxAudio() {
                                       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
                         delete peer->decoder;
                         peer->decoder = nullptr;
+                        ++g_decoderFailures;
                         peer->decoderRetryPending = true;
                         peer->decoderRetryTime = millis() + 1000;
                         continue;
                     }
                     peer->decoderRetryPending = false;
+                    peer->lastAudioTime = millis();
                 }
 
                 decodedFrames = peer->decoder->decodePacket(
@@ -498,6 +509,7 @@ void AudioManager::processRxAudio() {
                 );
                 if (decodedFrames > 0) {
                     peer->plcFramesLeft = RX_PLC_MAX_FRAMES;
+                    peer->lastAudioTime = millis();
                 }
             }
         }

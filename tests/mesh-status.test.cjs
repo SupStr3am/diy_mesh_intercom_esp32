@@ -46,7 +46,13 @@ esp_err_t esp_now_deinit();
 esp_err_t esp_now_register_recv_cb(esp_now_recv_cb_t);
 esp_err_t esp_now_add_peer(const esp_now_peer_info_t*);
 esp_err_t esp_now_del_peer(const uint8_t*);
-esp_err_t esp_now_send(const uint8_t*, const uint8_t*, size_t);`,
+esp_err_t esp_now_send(const uint8_t*, const uint8_t*, size_t);
+using wifi_phy_mode_t = int;
+using wifi_phy_rate_t = int;
+constexpr wifi_phy_mode_t WIFI_PHY_MODE_11G = 3;
+constexpr wifi_phy_rate_t WIFI_PHY_RATE_12M = 0x0B;
+struct esp_now_rate_config_t { wifi_phy_mode_t phymode; wifi_phy_rate_t rate; bool ersu; bool dcm; };
+esp_err_t esp_now_set_peer_rate_config(const uint8_t*, esp_now_rate_config_t*);`,
     "WiFi.h": "#pragma once\nconstexpr int WIFI_STA = 1;\nstruct WiFiType { bool mode(int) { return true; } };\nextern WiFiType WiFi;",
     "esp_wifi.h": "#pragma once\n#include <esp_now.h>\nconstexpr int WIFI_IF_STA = 0;\nesp_err_t esp_wifi_get_mac(int, uint8_t*);"
   };
@@ -61,6 +67,10 @@ esp_err_t esp_now_send(const uint8_t*, const uint8_t*, size_t);`,
     const build = spawnSync("g++", ["-std=c++11", "-I", dir, "-I", root,
       path.join(__dirname, "mesh_status.cpp"), "-o", exe], { encoding: "utf8" });
     assert.equal(build.status, 0, build.stderr || build.error?.message);
+    for (const mode of ["neighbor", "jitter"]) {
+      const result = spawnSync(exe, [mode], { encoding: "utf8" });
+      assert.equal(result.status, 0, `${mode}: ${result.stderr || result.error?.message}`);
+    }
     const run = spawnSync(exe, [], { encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr || run.error?.message);
     const overflow = spawnSync(exe, ["overflow"], { encoding: "utf8" });
