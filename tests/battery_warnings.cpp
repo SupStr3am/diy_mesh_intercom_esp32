@@ -49,6 +49,12 @@ static void leds(int level) {
     assert(outputs[PIN_LED_3] == level);
 }
 
+static void ledMask(int mask) {
+    assert(outputs[PIN_LED_1] == (mask & 1 ? MAX_LED_BRIGHTNESS : 0));
+    assert(outputs[PIN_LED_2] == (mask & 2 ? MAX_LED_BRIGHTNESS : 0));
+    assert(outputs[PIN_LED_3] == (mask & 4 ? MAX_LED_BRIGHTNESS : 0));
+}
+
 int main() {
     {
         reset(11);
@@ -118,10 +124,10 @@ int main() {
         leds(0);
         clockMs = 16001; controls.update(); leds(MAX_LED_BRIGHTNESS);
         clockMs = 16002;
-        controls.flashWebEnabled();
-        clockMs = 16122; controls.update(); leds(0);
-        for (int step = 2; step <= 8; ++step) {
-            clockMs = 16002 + step * 120;
+        controls.showWebStatus(true);
+        clockMs = 16202; controls.update(); ledMask(3);
+        for (int step = 2; step <= 10; ++step) {
+            clockMs = 16002 + step * 200;
             controls.update();
         }
         leds(MAX_LED_BRIGHTNESS);
@@ -218,5 +224,30 @@ int main() {
         controls.init();
         clockMs = WEB_TOGGLE_HOLD_MS + 100; controls.update();
         assert(!controls.takeWebToggleRequest());
+    }
+    {
+        reset(80);
+        HardwareControls controls;
+        controls.init();
+        clockMs = 5000; controls.update(); leds(0);
+        const int activation[] = {1, 3, 7, 0, 7, 0, 7, 0, 7, 0};
+        const int deactivation[] = {7, 0, 7, 0, 7, 0, 7, 3, 1, 0};
+        for (int mode = 0; mode < 2; ++mode) {
+            const int* sequence = mode == 0 ? activation : deactivation;
+            controls.showWebStatus(mode == 0);
+            ledMask(sequence[0]);
+            clockMs += 199; controls.update(); ledMask(sequence[0]);
+            for (int step = 1; step < 10; ++step) {
+                clockMs += step == 1 ? 1 : 200;
+                controls.update();
+                ledMask(sequence[step]);
+                if (step == 4) {
+                    controls.showBattery();
+                    ledMask(sequence[step]);
+                }
+            }
+            clockMs += 200; controls.update();
+            leds(MAX_LED_BRIGHTNESS);
+        }
     }
 }

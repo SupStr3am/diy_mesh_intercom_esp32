@@ -29,9 +29,10 @@ class HardwareControls {
         bool batteryWarningInitialized = false;
         bool batteryWarningArmed = false;
         bool webToggleRequested = false;
-        bool flashing = false;
-        unsigned long flashStepTime = 0;
-        uint8_t flashPhase = 0;
+        bool webLedAnimating = false;
+        bool webLedEnabled = false;
+        unsigned long webLedStepTime = 0;
+        uint8_t webLedPhase = 0;
         bool criticalBlinkVisible = false;
         bool criticalBlinkOn = false;
         unsigned long criticalBlinkStepTime = 0;
@@ -64,6 +65,7 @@ class HardwareControls {
         void updateEncoderButton();
         void updateMuteButton();
         void updateLeds();
+        void showWebLedPhase();
         void applyPendingWebVolumeChanges();
         void setLeds(int led1, int led2, int led3);
         void writeLeds(int led1, int led2, int led3);
@@ -82,7 +84,7 @@ class HardwareControls {
         void restoreLeds();
         bool takeWebToggleRequest();
         bool takeLowBatteryWarning();
-        void flashWebEnabled();
+        void showWebStatus(bool enabled);
         bool requestOutputVolumeFromWeb(int volume);
         bool requestMicVolumeFromWeb(int volume);
 

@@ -123,8 +123,8 @@ void setup() {
 void loop() {
     hardwareControls.update();
     if (hardwareControls.takeWebToggleRequest()) {
-        if (webDashboard.toggle(hardwareControls, meshManager) && webDashboard.isEnabled()) {
-            hardwareControls.flashWebEnabled();
+        if (webDashboard.toggle(hardwareControls, meshManager)) {
+            hardwareControls.showWebStatus(webDashboard.isEnabled());
         }
     }
     webDashboard.update(hardwareControls);

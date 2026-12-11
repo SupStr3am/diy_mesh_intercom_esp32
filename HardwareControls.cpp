@@ -12,6 +12,13 @@ static const int8_t ENCODER_LOOKUP[] = {
      0,  1, -1,  0
 };
 
+namespace {
+constexpr unsigned long WEB_LED_STEP_MS = 200;
+constexpr uint8_t WEB_LED_ON[] = {1, 3, 7, 0, 7, 0, 7, 0, 7, 0};
+constexpr uint8_t WEB_LED_OFF[] = {7, 0, 7, 0, 7, 0, 7, 3, 1, 0};
+static_assert(sizeof(WEB_LED_ON) == sizeof(WEB_LED_OFF), "Web LED sequences must have the same length");
+}
+
 static_assert(PIN_BATTERY_ADC == 39, "ADC1_CHANNEL_3 maps to GPIO39");
 static_assert(MIN_VOLUME >= 0 && MAX_VOLUME <= 255, "Volume settings must fit in one byte");
 
@@ -347,24 +354,23 @@ void HardwareControls::updateLeds() {
     if (displayMode != DisplayMode::Idle && (long)(millis() - displayDeadline) >= 0) {
         enterMode(DisplayMode::Idle);
     }
-    if (flashing && millis() - flashStepTime >= 120) {
-        flashStepTime = millis();
-        ++flashPhase;
-        if (flashPhase >= 8) {
-            flashing = false;
+    if (webLedAnimating && millis() - webLedStepTime >= WEB_LED_STEP_MS) {
+        webLedStepTime = millis();
+        ++webLedPhase;
+        if (webLedPhase >= sizeof(WEB_LED_ON)) {
+            webLedAnimating = false;
             writeLeds(ledLevels[0], ledLevels[1], ledLevels[2]);
         } else {
-            const int brightness = flashPhase % 2 == 0 ? MAX_LED_BRIGHTNESS : 0;
-            writeLeds(brightness, brightness, brightness);
+            showWebLedPhase();
         }
     }
 
-    const bool showCriticalBlink = !flashing && displayMode == DisplayMode::Idle &&
+    const bool showCriticalBlink = !webLedAnimating && displayMode == DisplayMode::Idle &&
         cachedBatteryPercentage >= 0 && cachedBatteryPercentage < CRITICAL_BATTERY_PERCENT;
     if (!showCriticalBlink) {
         if (criticalBlinkVisible) {
             criticalBlinkVisible = false;
-            if (!flashing) writeLeds(ledLevels[0], ledLevels[1], ledLevels[2]);
+            if (!webLedAnimating) writeLeds(ledLevels[0], ledLevels[1], ledLevels[2]);
         }
         return;
     }
@@ -392,7 +398,7 @@ void HardwareControls::setLeds(int led1, int led2, int led3) {
     ledLevels[0] = led1;
     ledLevels[1] = led2;
     ledLevels[2] = led3;
-    if (!flashing) writeLeds(led1, led2, led3);
+    if (!webLedAnimating) writeLeds(led1, led2, led3);
 }
 
 void HardwareControls::writeLeds(int led1, int led2, int led3) {
@@ -433,11 +439,19 @@ bool HardwareControls::takeLowBatteryWarning() {
     return true;
 }
 
-void HardwareControls::flashWebEnabled() {
-    flashing = true;
-    flashStepTime = millis();
-    flashPhase = 0;
-    writeLeds(MAX_LED_BRIGHTNESS, MAX_LED_BRIGHTNESS, MAX_LED_BRIGHTNESS);
+void HardwareControls::showWebLedPhase() {
+    const uint8_t mask = webLedEnabled ? WEB_LED_ON[webLedPhase] : WEB_LED_OFF[webLedPhase];
+    writeLeds(mask & 1 ? MAX_LED_BRIGHTNESS : 0,
+              mask & 2 ? MAX_LED_BRIGHTNESS : 0,
+              mask & 4 ? MAX_LED_BRIGHTNESS : 0);
+}
+
+void HardwareControls::showWebStatus(bool enabled) {
+    webLedAnimating = true;
+    webLedEnabled = enabled;
+    webLedStepTime = millis();
+    webLedPhase = 0;
+    showWebLedPhase();
 }
 
 // The mic bar is mirrored (fills from LED3 towards LED1) to tell it apart from the output bar.
