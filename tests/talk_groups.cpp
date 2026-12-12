@@ -96,9 +96,9 @@ int main() {
     advance(controls, MULTI_PRESS_WINDOW_MS + 1);
     button(controls, LOW);
     advance(controls, SETTINGS_RESET_HOLD_MS - 1);
-    assert(!controls.takeWebToggleRequest());
-    button(controls, HIGH);
     assert(controls.takeWebToggleRequest());
+    button(controls, HIGH);
+    assert(!controls.takeWebToggleRequest());
     assert(controls.getTalkGroup() == 1);
 
     assert(controls.requestOutputVolumeFromWeb(42));
@@ -107,17 +107,46 @@ int main() {
     controls.update();
     button(controls, LOW);
     advance(controls, WEB_TOGGLE_HOLD_MS);
-    assert(!controls.takeWebToggleRequest());
+    assert(controls.takeWebToggleRequest());
+    controls.showWebStatus(true);
     advance(controls, SETTINGS_RESET_HOLD_MS - WEB_TOGGLE_HOLD_MS);
     assert(!controls.takeWebToggleRequest());
     assert(controls.getOutputVolume() == DEFAULT_VOLUME);
     assert(controls.getMicVolume() == DEFAULT_VOLUME);
     assert(controls.getTalkGroup() == DEFAULT_TALK_GROUP);
-    button(controls, HIGH);
+    assert(leds[PIN_LED_1] == MAX_LED_BRIGHTNESS &&
+           leds[PIN_LED_2] == MAX_LED_BRIGHTNESS && leds[PIN_LED_3] == MAX_LED_BRIGHTNESS);
+    assert(!controls.resetRestartDue());
+    assert(!controls.requestOutputVolumeFromWeb(42));
+    assert(!controls.requestMicVolumeFromWeb(43));
+    assert(!controls.requestTalkGroupFromWeb(3));
+    controls.showWebStatus(false);
+    for (unsigned long elapsed = RESET_LED_HALF_PERIOD_MS;
+         elapsed < RESET_LED_DURATION_MS; elapsed += RESET_LED_HALF_PERIOD_MS) {
+        advance(controls, RESET_LED_HALF_PERIOD_MS - 1);
+        assert(!controls.resetRestartDue());
+        advance(controls, 1);
+        const int expected = (elapsed / RESET_LED_HALF_PERIOD_MS) % 2 == 0 ? MAX_LED_BRIGHTNESS : 0;
+        assert(leds[PIN_LED_1] == expected && leds[PIN_LED_2] == expected && leds[PIN_LED_3] == expected);
+        assert(!controls.resetRestartDue());
+    }
+    advance(controls, RESET_LED_HALF_PERIOD_MS - 1);
+    assert(!controls.resetRestartDue());
+    advance(controls, 1);
+    assert(controls.resetRestartDue());
+    assert(leds[PIN_LED_1] == 0 && leds[PIN_LED_2] == 0 && leds[PIN_LED_3] == 0);
     assert(!controls.takeWebToggleRequest());
+    pins[PIN_ENCODER_SW] = HIGH;
     HardwareControls afterReset;
     afterReset.init();
     assert(afterReset.getTalkGroup() == DEFAULT_TALK_GROUP);
     assert(afterReset.getOutputVolume() == DEFAULT_VOLUME);
     assert(afterReset.getMicVolume() == DEFAULT_VOLUME);
+
+    advance(afterReset, MULTI_PRESS_WINDOW_MS + 1);
+    button(afterReset, LOW);
+    advance(afterReset, SETTINGS_RESET_HOLD_MS);
+    assert(afterReset.takeWebToggleRequest());
+    assert(!afterReset.takeWebToggleRequest());
+    assert(!afterReset.resetRestartDue());
 }

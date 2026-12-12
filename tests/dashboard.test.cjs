@@ -34,7 +34,7 @@ async function dashboard() {
   };
   const remote = {
     mac: "AA:00:00:00:00:02", direct: true, neighbors: ["AA:00:00:00:00:03"],
-    age: 5, output: 21, mic: 22, muted: true, battery: -1
+    age: 5, output: 21, mic: 22, muted: true, battery: -1, talkGroup: 3
   };
   let now = 0, failStatus = false, failTopology = false, failGroup = false;
   const requests = [];
@@ -140,6 +140,12 @@ test("network cards display volume bars, mute colors and a shared heading", asyn
   assert.equal(local.children[5].children[1].className, "reading green");
   assert.equal(remote.children[5].children[1].className, "reading red");
   assert.equal(unknown.children[5].children[1].className, "reading");
+  assert.equal(local.children[6].children[1].textContent, "1");
+  assert.equal(remote.children[6].children[1].textContent, "3");
+  assert.equal(unknown.children[6].children[1].textContent, "--");
+  d.topology.nodes[0].talkGroup = 2;
+  d.advance(0);
+  assert.equal(d.get("networkGrid").children[1].children[6].children[1].textContent, "2");
 });
 
 test("stale, incomplete and failed updates are visible without hiding last values", async () => {

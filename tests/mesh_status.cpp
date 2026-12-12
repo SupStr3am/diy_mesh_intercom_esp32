@@ -10,6 +10,7 @@ public:
     int getCachedBatteryPercentage() const { return -1; }
     int getOutputVolume() const { return 11; }
     int getMicVolume() const { return 23; }
+    uint8_t getTalkGroup() const { return 3; }
     bool isMicMuted() const { return true; }
 };
 
@@ -89,7 +90,7 @@ static void getSnapshot(MeshManager& mesh, TestSnapshot& out) {
 }
 
 int main(int argc, char** argv) {
-    static_assert(sizeof(lsa_message) == 246, "unexpected wire size");
+    static_assert(sizeof(lsa_message) == 247, "unexpected wire size");
     static_assert(sizeof(TopologyIndex) <= 136, "topology index must stay small");
     static_assert(sizeof(TopologyNode) <= 320, "single-node snapshot must fit on the HTTP stack");
     MeshManager mesh;
@@ -150,6 +151,7 @@ int main(int argc, char** argv) {
         memset(relay.bytes, 0x51, 6);
         memset(origin.bytes, 0x52, 6);
         lsa_message advert = {};
+        advert.talk_group = 1;
         advert.output_volume = 10;
         advert.mic_volume = 20;
         memcpy(advert.source_mac, origin.bytes, 6);
@@ -197,6 +199,7 @@ int main(int argc, char** argv) {
     }
     if (argc > 1 && strcmp(argv[1], "overflow") == 0) {
         lsa_message node = {};
+        node.talk_group = 1;
         node.output_volume = 10;
         node.mic_volume = 20;
         for (int i = 0; i <= MAX_TOPOLOGY_NODES; ++i) {
@@ -218,6 +221,7 @@ int main(int argc, char** argv) {
         Peer* remote = mesh.addPeer(third, false);
         assert(direct && relay && remote);
         lsa_message links = {};
+        links.talk_group = 1;
         links.output_volume = 10;
         links.mic_volume = 20;
         links.peer_count = 1;
@@ -245,6 +249,7 @@ int main(int argc, char** argv) {
         memset(second.bytes, 0x32, 6);
         assert(mesh.addPeer(first, true));
         lsa_message links = {};
+        links.talk_group = 1;
         links.output_volume = 10;
         links.mic_volume = 20;
         memcpy(links.source_mac, first.bytes, 6);
@@ -334,8 +339,10 @@ int main(int argc, char** argv) {
     memcpy(&sentStatus, sent.data(), sizeof(sentStatus));
     assert(sentStatus.battery == -1 && sentStatus.output_volume == 11);
     assert(sentStatus.mic_volume == 23 && sentStatus.muted == 1);
+    assert(sentStatus.talk_group == 3);
 
     lsa_message message = {};
+    message.talk_group = 2;
     memset(message.source_mac, 0x22, 6);
     message.sequence = 200;
     message.battery = -1;
@@ -349,6 +356,7 @@ int main(int argc, char** argv) {
     assert(snapshot.count == 1 && snapshot.nodes[0].hasStatus);
     assert(snapshot.nodes[0].battery == -1 && snapshot.nodes[0].outputVolume == 12);
     assert(snapshot.nodes[0].micVolume == 24 && snapshot.nodes[0].muted);
+    assert(snapshot.nodes[0].talkGroup == 2);
     assert(sent.size() == sizeof(message) && memcmp(sent.data(), &message, sizeof(message)) == 0);
 
     sent.clear();
@@ -360,10 +368,12 @@ int main(int argc, char** argv) {
     message.sequence = 201;
     message.battery = 70;
     message.output_volume = 33;
+    message.talk_group = 3;
     clockMs = 2000;
     receive(message);
     getSnapshot(mesh, snapshot);
     assert(snapshot.nodes[0].battery == 70 && snapshot.nodes[0].outputVolume == 33);
+    assert(snapshot.nodes[0].talkGroup == 3);
     assert(snapshot.nodes[0].neighborCount == 0 && snapshot.nodes[0].lastLSATimestamp == 2000);
 
     sent.clear();
@@ -400,6 +410,13 @@ int main(int argc, char** argv) {
     receive(message);
     assert(sent.empty());
     message.output_volume = 12;
+    message.talk_group = 0;
+    receive(message);
+    assert(sent.empty());
+    message.talk_group = 4;
+    receive(message);
+    assert(sent.empty());
+    message.talk_group = 1;
 
     memset(message.source_mac, 0x44, 6);
     message.battery = 42;

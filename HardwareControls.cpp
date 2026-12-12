@@ -133,12 +133,20 @@ void HardwareControls::enterMode(DisplayMode mode) {
 }
 
 void HardwareControls::update() {
+    if (resetFeedbackActive) {
+        const unsigned long elapsed = millis() - resetFeedbackStart;
+        const int brightness = elapsed < RESET_LED_DURATION_MS &&
+            (elapsed / RESET_LED_HALF_PERIOD_MS) % 2 == 0 ? MAX_LED_BRIGHTNESS : 0;
+        writeLeds(brightness, brightness, brightness);
+        return;
+    }
     if (millis() - batterySampleTime >= BATTERY_SAMPLE_INTERVAL_MS) {
         updateBatteryReading();
     }
     applyPendingWebVolumeChanges();
     updateEncoder();
     updateEncoderButton();
+    if (resetFeedbackActive) return;
     updateMuteButton();
     updateLeds();
 }
@@ -149,6 +157,10 @@ bool HardwareControls::requestOutputVolumeFromWeb(int volume) {
     }
 
     portENTER_CRITICAL(&webVolumeMux);
+    if (resetFeedbackActive) {
+        portEXIT_CRITICAL(&webVolumeMux);
+        return false;
+    }
     webOutputVolume = volume;
     webOutputVolumePending = true;
     portEXIT_CRITICAL(&webVolumeMux);
@@ -161,6 +173,10 @@ bool HardwareControls::requestMicVolumeFromWeb(int volume) {
     }
 
     portENTER_CRITICAL(&webVolumeMux);
+    if (resetFeedbackActive) {
+        portEXIT_CRITICAL(&webVolumeMux);
+        return false;
+    }
     webMicVolume = volume;
     webMicVolumePending = true;
     portEXIT_CRITICAL(&webVolumeMux);
@@ -170,6 +186,10 @@ bool HardwareControls::requestMicVolumeFromWeb(int volume) {
 bool HardwareControls::requestTalkGroupFromWeb(int group) {
     if (group < MIN_TALK_GROUP || group > MAX_TALK_GROUP) return false;
     portENTER_CRITICAL(&webVolumeMux);
+    if (resetFeedbackActive) {
+        portEXIT_CRITICAL(&webVolumeMux);
+        return false;
+    }
     webTalkGroup = static_cast<uint8_t>(group);
     webTalkGroupPending = true;
     portEXIT_CRITICAL(&webVolumeMux);
@@ -289,13 +309,7 @@ void HardwareControls::updateEncoderButton() {
 
     if (button == lastEncoderButton) {
         encoderButtonChanging = false;
-        if (button == LOW && encoderHoldArmed &&
-            millis() - encoderHoldStart >= SETTINGS_RESET_HOLD_MS) {
-            encoderHoldArmed = false;
-            encoderResetDone = true;
-            pressCount = 0;
-            resetSettings();
-        }
+        if (button == LOW && encoderHoldArmed) updateEncoderHold(millis() - encoderHoldStart);
         return;
     }
 
@@ -316,7 +330,7 @@ void HardwareControls::updateEncoderButton() {
         const unsigned long now = millis();
         encoderHoldStart = now;
         encoderHoldArmed = true;
-        encoderResetDone = false;
+        encoderWebTriggered = false;
         if (now - lastPressTime > MULTI_PRESS_WINDOW_MS) {
             pressCount = 0;
         }
@@ -336,17 +350,21 @@ void HardwareControls::updateEncoderButton() {
             enterMode(DisplayMode::TalkGroup);
         }
     } else {
-        if (encoderHoldArmed && !encoderResetDone &&
-            encoderButtonChangeTime - encoderHoldStart >= SETTINGS_RESET_HOLD_MS) {
-            encoderResetDone = true;
-            pressCount = 0;
-            resetSettings();
-        } else if (encoderHoldArmed && !encoderResetDone &&
-                   encoderButtonChangeTime - encoderHoldStart >= WEB_TOGGLE_HOLD_MS) {
-            pressCount = 0;
-            webToggleRequested = true;
-        }
+        if (encoderHoldArmed) updateEncoderHold(encoderButtonChangeTime - encoderHoldStart);
         encoderHoldArmed = false;
+    }
+}
+
+void HardwareControls::updateEncoderHold(unsigned long heldMs) {
+    if (!encoderWebTriggered && heldMs >= WEB_TOGGLE_HOLD_MS) {
+        encoderWebTriggered = true;
+        pressCount = 0;
+        webToggleRequested = true;
+    }
+    if (heldMs >= SETTINGS_RESET_HOLD_MS) {
+        encoderHoldArmed = false;
+        pressCount = 0;
+        resetSettings();
     }
 }
 
@@ -421,6 +439,7 @@ void HardwareControls::showTalkGroupOnLeds() {
 
 void HardwareControls::resetSettings() {
     portENTER_CRITICAL(&webVolumeMux);
+    resetFeedbackActive = true;
     webOutputVolumePending = false;
     webMicVolumePending = false;
     webTalkGroupPending = false;
@@ -432,9 +451,9 @@ void HardwareControls::resetSettings() {
     setTalkGroup(DEFAULT_TALK_GROUP);
     saveVolumes();
     saveTalkGroup();
-    webToggleRequested = false;
-    // Reuse the existing three-flash LED animation.
-    showWebStatus(false);
+    webLedAnimating = false;
+    resetFeedbackStart = millis();
+    writeLeds(MAX_LED_BRIGHTNESS, MAX_LED_BRIGHTNESS, MAX_LED_BRIGHTNESS);
     Serial.println("Volumes and talk group reset");
 }
 
@@ -544,6 +563,10 @@ bool HardwareControls::takeWebToggleRequest() {
     return requested;
 }
 
+bool HardwareControls::resetRestartDue() const {
+    return resetFeedbackActive && millis() - resetFeedbackStart >= RESET_LED_DURATION_MS;
+}
+
 bool HardwareControls::takeLowBatteryWarning() {
     if (cachedBatteryPercentage < 0) return false;
     if (!batteryWarningInitialized) {
@@ -568,6 +591,7 @@ void HardwareControls::showWebLedPhase() {
 }
 
 void HardwareControls::showWebStatus(bool enabled) {
+    if (resetFeedbackActive) return;
     webLedAnimating = true;
     webLedEnabled = enabled;
     webLedStepTime = millis();

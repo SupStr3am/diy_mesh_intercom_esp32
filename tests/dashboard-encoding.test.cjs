@@ -52,7 +52,7 @@ test("HTTP page handler serves gzip or the complete uncompressed fallback", () =
   }
 });
 
-test("talk-group HTTP handler validates and queues fragmented requests", () => {
+test("talk-group controls and topology status serialize correctly", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "intercom-group-http-"));
   try {
     const source = fs.readFileSync(path.join(__dirname, "..", "WebDashboard.cpp"), "utf8");
@@ -60,12 +60,18 @@ test("talk-group HTTP handler validates and queues fragmented requests", () => {
     const end = source.indexOf("esp_err_t WebDashboard::serveVolume(", start);
     assert.ok(start >= 0 && end > start);
     fs.writeFileSync(path.join(dir, "talk_group_http.inc"), source.slice(start, end));
+    const topologyStart = source.indexOf("esp_err_t WebDashboard::serveTopology(httpd_req_t* request)");
+    assert.ok(topologyStart >= 0);
+    fs.writeFileSync(path.join(dir, "topology_http.inc"), source.slice(topologyStart));
     const exe = path.join(dir, "group-http.exe");
     const build = spawnSync("g++", ["-std=c++11", "-Wall", "-Wextra", "-Werror",
       "-I", dir, path.join(__dirname, "talk_group_http.cpp"), "-o", exe], { encoding: "utf8" });
     assert.equal(build.status, 0, build.stderr || build.error?.message);
     const run = spawnSync(exe, [], { encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr || run.error?.message);
+    const topology = JSON.parse(run.stdout);
+    assert.equal(topology.nodes[0].talkGroup, 3);
+    assert.equal(topology.nodes[1].talkGroup, null);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

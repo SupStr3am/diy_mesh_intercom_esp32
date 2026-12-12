@@ -40,6 +40,8 @@ static constexpr unsigned long BUTTON_DEBOUNCE_MS = 5;
 static constexpr unsigned long MULTI_PRESS_WINDOW_MS = 2000; // Max gap between encoder presses of one sequence.
 static constexpr unsigned long WEB_TOGGLE_HOLD_MS = 5000;
 static constexpr unsigned long SETTINGS_RESET_HOLD_MS = 10000;
+static constexpr unsigned long RESET_LED_DURATION_MS = 2000;
+static constexpr unsigned long RESET_LED_HALF_PERIOD_MS = 100;
 static constexpr unsigned long VOLUME_VIEW_MS = 5000;       // Volume mode timeout after entering it.
 static constexpr unsigned long VOLUME_ACTIVE_MS = 2000;     // Volume mode timeout after the last encoder turn.
 static constexpr uint8_t MIN_TALK_GROUP = 1;
@@ -166,6 +168,7 @@ typedef struct {
     uint8_t output_volume;
     uint8_t mic_volume;
     uint8_t muted;
+    uint8_t talk_group;
     mac_addr direct_peers[MAX_LSA_PEERS];
 } lsa_message;
 

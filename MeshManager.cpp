@@ -103,6 +103,7 @@ bool MeshManager::getTopologyNode(const mac_addr& mac, TopologyNode& out) {
         out.battery = peer.battery;
         out.outputVolume = peer.outputVolume;
         out.micVolume = peer.micVolume;
+        out.talkGroup = peer.talkGroup;
         out.muted = peer.muted;
         found = true;
         break;
@@ -146,6 +147,7 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
         if (lsaMsg->battery < -1 || lsaMsg->battery > 100 ||
             lsaMsg->output_volume < MIN_VOLUME || lsaMsg->output_volume > MAX_VOLUME ||
             lsaMsg->mic_volume < MIN_VOLUME || lsaMsg->mic_volume > MAX_VOLUME ||
+            lsaMsg->talk_group < MIN_TALK_GROUP || lsaMsg->talk_group > MAX_TALK_GROUP ||
             lsaMsg->muted > 1 || lsaMsg->peer_count > MAX_LSA_PEERS) {
             Serial.println("Invalid LSA received");
             return;
@@ -175,6 +177,7 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
         peer->battery = lsaMsg->battery;
         peer->outputVolume = lsaMsg->output_volume;
         peer->micVolume = lsaMsg->mic_volume;
+        peer->talkGroup = lsaMsg->talk_group;
         peer->muted = lsaMsg->muted != 0;
         bool changed = (peer->directPeerCount != receivedCount) ||
             (memcmp(peer->directPeers, lsaMsg->direct_peers, receivedCount * sizeof(mac_addr)) != 0);
@@ -519,6 +522,7 @@ void MeshManager::sendLSAMessage(const HardwareControls& controls) {
     lsaMessage.battery = static_cast<int8_t>(controls.getCachedBatteryPercentage());
     lsaMessage.output_volume = static_cast<uint8_t>(controls.getOutputVolume());
     lsaMessage.mic_volume = static_cast<uint8_t>(controls.getMicVolume());
+    lsaMessage.talk_group = controls.getTalkGroup();
     lsaMessage.muted = controls.isMicMuted() ? 1 : 0;
     memset(lsaMessage.direct_peers, 0, sizeof(lsaMessage.direct_peers));
     lsaMessage.peer_count = (uint8_t)getDirectPeerMacs(lsaMessage.direct_peers, MAX_LSA_PEERS);

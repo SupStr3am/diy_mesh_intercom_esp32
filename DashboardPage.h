@@ -164,7 +164,8 @@ function renderNetwork(){
    ["Battery",node.battery==null||node.battery<0?"--":node.battery+"%",null],
    ["Output volume",node.output==null?"--":String(node.output),node.output],
    ["Microphone gain",node.mic==null?"--":String(node.mic),node.mic],
-   ["Microphone",node.muted==null?"--":node.muted?"Muted":"Live",null]
+   ["Microphone",node.muted==null?"--":node.muted?"Muted":"Live",null],
+   ["Talk group",node.talkGroup==null?"--":String(node.talkGroup),null]
   ];
   for(const [label,value,volume] of rows){
    const row=cardElement("div","row","");

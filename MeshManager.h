@@ -19,6 +19,7 @@ struct TopologyNode {
     int8_t battery;
     uint8_t outputVolume;
     uint8_t micVolume;
+    uint8_t talkGroup;
     bool muted;
 };
 

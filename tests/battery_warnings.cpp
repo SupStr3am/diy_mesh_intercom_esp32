@@ -190,16 +190,17 @@ int main() {
         clockMs = pressedAt + WEB_TOGGLE_HOLD_MS - 1; controls.update();
         assert(!controls.takeWebToggleRequest());
         clockMs++; controls.update();
-        assert(!controls.takeWebToggleRequest());
+        assert(controls.takeWebToggleRequest());
         inputs[PIN_ENCODER_SW] = HIGH; controls.update();
         clockMs += BUTTON_DEBOUNCE_MS; controls.update();
-        assert(controls.takeWebToggleRequest());
+        assert(!controls.takeWebToggleRequest());
         inputs[PIN_ENCODER_SW] = LOW; controls.update();
         clockMs += BUTTON_DEBOUNCE_MS; controls.update();
         clockMs += WEB_TOGGLE_HOLD_MS; controls.update();
+        assert(controls.takeWebToggleRequest());
         inputs[PIN_ENCODER_SW] = HIGH; controls.update();
         clockMs += BUTTON_DEBOUNCE_MS; controls.update();
-        assert(controls.takeWebToggleRequest());
+        assert(!controls.takeWebToggleRequest());
     }
     {
         reset(80, ULONG_MAX - 3000);
@@ -216,9 +217,10 @@ int main() {
         inputs[PIN_ENCODER_SW] = LOW; controls.update();
         clockMs += BUTTON_DEBOUNCE_MS; controls.update();
         clockMs += WEB_TOGGLE_HOLD_MS; controls.update();
+        assert(controls.takeWebToggleRequest());
         inputs[PIN_ENCODER_SW] = HIGH; controls.update();
         clockMs += BUTTON_DEBOUNCE_MS; controls.update();
-        assert(controls.takeWebToggleRequest());
+        assert(!controls.takeWebToggleRequest());
     }
     {
         reset(80);

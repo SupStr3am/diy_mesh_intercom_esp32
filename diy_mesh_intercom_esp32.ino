@@ -122,6 +122,9 @@ void setup() {
 
 void loop() {
     hardwareControls.update();
+    if (hardwareControls.resetRestartDue()) {
+        ESP.restart();
+    }
     if (hardwareControls.takeWebToggleRequest()) {
         if (webDashboard.toggle(hardwareControls, meshManager)) {
             hardwareControls.showWebStatus(webDashboard.isEnabled());

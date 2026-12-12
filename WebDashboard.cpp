@@ -449,13 +449,14 @@ esp_err_t WebDashboard::serveTopology(httpd_req_t* request) {
         }
         if (node.hasStatus) {
             snprintf(buffer, sizeof(buffer),
-                     "],\"age\":%lu,\"battery\":%d,\"output\":%u,\"mic\":%u,\"muted\":%s}",
+                     "],\"age\":%lu,\"battery\":%d,\"output\":%u,\"mic\":%u,\"talkGroup\":%u,\"muted\":%s}",
                      (now - node.lastLSATimestamp) / 1000, (int)node.battery,
                      (unsigned)node.outputVolume, (unsigned)node.micVolume,
+                     (unsigned)node.talkGroup,
                      node.muted ? "true" : "false");
         } else {
             snprintf(buffer, sizeof(buffer),
-                     "],\"age\":null,\"battery\":null,\"output\":null,\"mic\":null,\"muted\":null}");
+                     "],\"age\":null,\"battery\":null,\"output\":null,\"mic\":null,\"talkGroup\":null,\"muted\":null}");
         }
         err = httpd_resp_send_chunk(request, buffer, HTTPD_RESP_USE_STRLEN);
         if (err != ESP_OK) {

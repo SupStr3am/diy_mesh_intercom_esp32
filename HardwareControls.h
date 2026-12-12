@@ -7,7 +7,7 @@
 #include <atomic>
 
 // Rotary encoder: 1/2 presses adjust volumes, 3 shows battery, 4 selects a talk group.
-// A 5-second hold toggles the dashboard on release; a 10-second hold resets settings.
+// A 5-second hold toggles the dashboard; a 10-second hold resets settings and restarts.
 // The encoder only changes a volume while its mode is active (see DisplayMode).
 // Call init() once in setup() and update() as often as possible from loop().
 class HardwareControls {
@@ -61,8 +61,10 @@ class HardwareControls {
         bool encoderButtonChanging = false;
         unsigned long encoderButtonChangeTime = 0;
         bool encoderHoldArmed = false;
-        bool encoderResetDone = false;
+        bool encoderWebTriggered = false;
         unsigned long encoderHoldStart = 0;
+        bool resetFeedbackActive = false;
+        unsigned long resetFeedbackStart = 0;
 
         bool lastMuteButton = HIGH;
         bool muteButtonChanging = false;
@@ -71,6 +73,7 @@ class HardwareControls {
         void enterMode(DisplayMode mode);
         void updateEncoder();
         void updateEncoderButton();
+        void updateEncoderHold(unsigned long heldMs);
         void updateMuteButton();
         void updateLeds();
         void showWebLedPhase();
@@ -95,6 +98,7 @@ class HardwareControls {
         void showUpdateLed(uint8_t index);
         void restoreLeds();
         bool takeWebToggleRequest();
+        bool resetRestartDue() const;
         bool takeLowBatteryWarning();
         void showWebStatus(bool enabled);
         bool requestOutputVolumeFromWeb(int volume);

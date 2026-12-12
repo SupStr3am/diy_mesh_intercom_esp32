@@ -29,6 +29,7 @@ class Peer {
         int8_t battery = -1;
         uint8_t outputVolume = 0;
         uint8_t micVolume = 0;
+        uint8_t talkGroup = 0;
         bool muted = false;
 
         // Audio playback state, only touched by the audio RX task.
