@@ -73,6 +73,26 @@ int Peer::rxQueueCount() {
 bool Peer::pushRxMessage(struct_message &in) {
     portENTER_CRITICAL(&rxRingMux);
 
+    const unsigned long now = millis();
+    if (rxNewestSequenceValid && now - rxNewestSequenceTime >= RX_DECODER_IDLE_MS) {
+        rxNewestSequenceValid = false;
+    }
+    const int16_t sequenceDistance = static_cast<int16_t>(in.sequence - rxNewestSequence);
+    if (rxStreamGroup != in.talkGroup && rxNewestSequenceValid && sequenceDistance <= 0) {
+        portEXIT_CRITICAL(&rxRingMux);
+        return false;
+    }
+    if (!rxNewestSequenceValid || sequenceDistance > 0) {
+        rxNewestSequence = in.sequence;
+        rxNewestSequenceValid = true;
+        rxNewestSequenceTime = now;
+    }
+    if (rxStreamGroup != in.talkGroup) {
+        rxStreamGroup = in.talkGroup;
+        ++rxStreamRevision;
+        rxTail = rxHead;
+        rxSequenceValid = false;
+    }
     uint8_t nextHead = (rxHead + 1) % RX_RING_SLOTS;
     if (nextHead == rxTail){
         // Full: discard the oldest packet so the newest audio is kept.
@@ -88,6 +108,26 @@ bool Peer::pushRxMessage(struct_message &in) {
 
     portEXIT_CRITICAL(&rxRingMux);
     return true;
+}
+
+void Peer::getRxStream(uint8_t& group, uint32_t& revision) {
+    portENTER_CRITICAL(&rxRingMux);
+    group = rxStreamGroup;
+    revision = rxStreamRevision;
+    portEXIT_CRITICAL(&rxRingMux);
+}
+
+void Peer::resetRxSequence() {
+    portENTER_CRITICAL(&rxRingMux);
+    rxSequenceValid = false;
+    portEXIT_CRITICAL(&rxRingMux);
+}
+
+void Peer::clearRxMessages() {
+    portENTER_CRITICAL(&rxRingMux);
+    rxTail = rxHead;
+    rxSequenceValid = false;
+    portEXIT_CRITICAL(&rxRingMux);
 }
 
 bool Peer::markDirect() {

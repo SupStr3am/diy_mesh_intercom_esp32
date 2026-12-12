@@ -105,6 +105,45 @@ int main(int argc, char** argv) {
     }
     assert(mesh.init());
     assert(rateConfigs == 1);
+    if (argc > 1 && strcmp(argv[1], "talk-group") == 0) {
+        static_assert(sizeof(struct_message) != 236, "legacy audio must have a different size");
+        mac_addr source, destination, relay;
+        memset(source.bytes, 0x31, 6);
+        memset(destination.bytes, 0x32, 6);
+        memcpy(relay.bytes, DEVICE_MAC.bytes, 6);
+        Peer* origin = mesh.addPeer(source, true);
+        assert(origin && mesh.addPeer(destination, true));
+        struct_message audio = {};
+        memcpy(audio.source_mac, source.bytes, 6);
+        memcpy(audio.destination_mac, destination.bytes, 6);
+        audio.ttl = 3;
+        audio.talkGroup = 1;
+        audio.protocol = AUDIO_PROTOCOL_VERSION;
+        esp_now_recv_info_t info = {};
+        info.src_addr = source.bytes;
+        sent.clear();
+        receiveCallback(&info, reinterpret_cast<const uint8_t*>(&audio), sizeof(audio));
+        assert(sent.size() == sizeof(audio));
+        struct_message forwarded;
+        memcpy(&forwarded, sent.data(), sizeof(forwarded));
+        assert(forwarded.talkGroup == 1 && forwarded.ttl == 2);
+        assert(memcmp(destinations.back().bytes, destination.bytes, 6) == 0);
+
+        memcpy(DEVICE_MAC.bytes, destination.bytes, 6);
+        info.src_addr = relay.bytes;
+        receiveCallback(&info, reinterpret_cast<const uint8_t*>(&forwarded), sizeof(forwarded));
+        assert(origin->rxQueueCount() == 1);
+        forwarded.talkGroup = 0;
+        receiveCallback(&info, reinterpret_cast<const uint8_t*>(&forwarded), sizeof(forwarded));
+        forwarded.talkGroup = 2;
+        forwarded.protocol = 0;
+        receiveCallback(&info, reinterpret_cast<const uint8_t*>(&forwarded), sizeof(forwarded));
+        receiveCallback(&info, reinterpret_cast<const uint8_t*>(&audio), 236);
+        assert(origin->rxQueueCount() == 1);
+        struct_message received = {};
+        assert(origin->popRxMessage(received) && received.talkGroup == 1);
+        return 0;
+    }
     if (argc > 1 && strcmp(argv[1], "neighbor") == 0) {
         // Frames relayed by R reveal R as a direct neighbour, but not the original source X.
         mac_addr relay, origin;
@@ -261,7 +300,7 @@ int main(int argc, char** argv) {
         destinations.clear();
         mesh.publishMessage(audio);
         assert(destinations.size() == 2);
-        clockMs = 2200;
+        clockMs = mesh.getPeer(first)->lastDirectMessageTimestamp + DIRECT_PEER_TIMEOUT_MS + 1;
         receiveHealth(second);
         mesh.maintainDirectPeers();
         assert(!mesh.getPeer(first)->isDirect);
@@ -357,7 +396,7 @@ int main(int argc, char** argv) {
 
     sent.clear();
     message.sequence = 1;
-    message.output_volume = 0;
+    message.output_volume = MAX_VOLUME + 1;
     receive(message);
     assert(sent.empty());
     message.output_volume = 12;

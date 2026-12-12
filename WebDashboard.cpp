@@ -118,6 +118,11 @@ bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
     volume.method = HTTP_POST;
     volume.handler = serveVolume;
     volume.user_ctx = this;
+    httpd_uri_t talkGroup = {};
+    talkGroup.uri = "/api/talk-group";
+    talkGroup.method = HTTP_POST;
+    talkGroup.handler = serveTalkGroup;
+    talkGroup.user_ctx = this;
     httpd_uri_t captivePortal = {};
     captivePortal.uri = "/*";
     captivePortal.method = HTTP_GET;
@@ -127,6 +132,7 @@ bool WebDashboard::start(HardwareControls& controls, MeshManager& manager) {
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &status);
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &topology);
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &volume);
+    if (err == ESP_OK) err = httpd_register_uri_handler(server, &talkGroup);
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &captivePortal);
     if (err != ESP_OK) {
         Serial.printf("Dashboard: HTTP route registration failed: %d\n", (int)err);
@@ -208,6 +214,7 @@ void WebDashboard::update(const HardwareControls& controls) {
     Snapshot current;
     current.outputVolume = controls.getOutputVolume();
     current.micVolume = controls.getMicVolume();
+    current.talkGroup = controls.getTalkGroup();
     current.muted = controls.isMicMuted();
     current.batteryPercentage = controls.getCachedBatteryPercentage();
     current.batteryAgeSeconds = (now - controls.getBatteryReadingTime()) / 1000;
@@ -285,11 +292,12 @@ esp_err_t WebDashboard::serveStatus(httpd_req_t* request) {
     char json[448];
     // Memory figures let the heap be checked from a phone when no serial console is reachable.
     const int length = snprintf(json, sizeof(json),
-        "{\"mac\":\"%s\",\"channel\":%u,\"output\":%d,\"mic\":%d,"
+        "{\"mac\":\"%s\",\"channel\":%u,\"output\":%d,\"mic\":%d,\"talkGroup\":%u,"
         "\"minVolume\":%d,\"maxVolume\":%d,\"muted\":%s,\"battery\":%d,\"batteryAge\":%lu,\"uptime\":%lu,"
         "\"heapFree\":%u,\"heapLargest\":%u,\"heapMinFree\":%u,\"txStackFree\":%u,\"rxStackFree\":%u,"
         "\"peers\":%d,\"decoderFailures\":%lu,\"firmware\":\"%s\"}",
-        current.mac, current.channel, current.outputVolume, current.micVolume, MIN_VOLUME, MAX_VOLUME,
+        current.mac, current.channel, current.outputVolume, current.micVolume,
+        static_cast<unsigned>(current.talkGroup), MIN_VOLUME, MAX_VOLUME,
         current.muted ? "true" : "false", current.batteryPercentage,
         (unsigned long)current.batteryAgeSeconds, (unsigned long)current.uptimeSeconds,
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
@@ -307,6 +315,31 @@ esp_err_t WebDashboard::serveStatus(httpd_req_t* request) {
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     const esp_err_t err = httpd_resp_send(request, json, length);
     if (err != ESP_OK) dashboard->recordHttpError("status response", err);
+    return err;
+}
+
+esp_err_t WebDashboard::serveTalkGroup(httpd_req_t* request) {
+    WebDashboard* dashboard = static_cast<WebDashboard*>(request->user_ctx);
+    dashboard->recordHttpRequest();
+    if (dashboard->controls == nullptr || request->content_len != 7) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid talk group update");
+    }
+    char body[7];
+    size_t received = 0;
+    while (received < sizeof(body)) {
+        const int result = httpd_req_recv(request, body + received, sizeof(body) - received);
+        if (result <= 0) {
+            return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Incomplete talk group update");
+        }
+        received += static_cast<size_t>(result);
+    }
+    if (memcmp(body, "group=", 6) != 0 || body[6] < '1' || body[6] > '3' ||
+        !dashboard->controls->requestTalkGroupFromWeb(body[6] - '0')) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid talk group");
+    }
+    httpd_resp_set_type(request, "text/plain");
+    const esp_err_t err = httpd_resp_send(request, "OK", HTTPD_RESP_USE_STRLEN);
+    if (err != ESP_OK) dashboard->recordHttpError("talk group response", err);
     return err;
 }
 

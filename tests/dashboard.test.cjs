@@ -30,20 +30,25 @@ async function dashboard() {
   };
   const local = {
     mac: "AA:00:00:00:00:01", channel: 1, output: 12, mic: 18,
-    minVolume: 1, maxVolume: 50, muted: false, battery: 83, uptime: 42
+    minVolume: 1, maxVolume: 50, muted: false, battery: 83, uptime: 42, talkGroup: 1
   };
   const remote = {
     mac: "AA:00:00:00:00:02", direct: true, neighbors: ["AA:00:00:00:00:03"],
     age: 5, output: 21, mic: 22, muted: true, battery: -1
   };
-  let now = 0, failStatus = false, failTopology = false;
+  let now = 0, failStatus = false, failTopology = false, failGroup = false;
+  const requests = [];
   const topology = { incomplete: false, staleAfter: 30, nodes: [remote] };
   const context = vm.createContext({
     document: {
       getElementById: get, createElement: () => new Element(),
       createElementNS: () => new Element(), activeElement: null
     },
-    fetch: async url => {
+    fetch: async (url, options) => {
+      if (url === "/api/talk-group") {
+        requests.push(options.body);
+        return { ok: !failGroup };
+      }
       if ((url === "/api/status" && failStatus) || (url === "/api/topology" && failTopology)) throw Error("offline");
       return { ok: true, json: async () => url === "/api/status" ? local : topology };
     },
@@ -54,7 +59,8 @@ async function dashboard() {
   vm.runInContext(page.match(/<script>([\s\S]*?)<\/script>/)[1], context);
   await vm.runInContext("Promise.all([refresh(), refreshTopology()])", context);
   return {
-    get, local, topology, context,
+    get, local, topology, context, requests,
+    failGroup() { failGroup = true; },
     showNetwork() { get("networkViewTab").checked = true; get("networkViewTab").listeners.change(); },
     advance(ms) { now += ms; vm.runInContext("renderNetwork()", context); },
     async failUpdates() {
@@ -63,6 +69,21 @@ async function dashboard() {
     }
   };
 }
+
+test("talk-group buttons reflect status and report failed updates", async () => {
+  const d = await dashboard();
+  assert.equal(d.get("group1")["aria-pressed"], "true");
+  await d.get("group2").listeners.click();
+  assert.deepEqual(d.requests, ["group=2"]);
+  assert.equal(d.get("group2")["aria-pressed"], "true");
+  d.failGroup();
+  await d.get("group3").listeners.click();
+  assert.equal(d.get("groupStatus").textContent, "Update failed");
+  assert.equal(d.get("group2")["aria-pressed"], "true");
+  d.local.talkGroup = 3;
+  await vm.runInContext("refresh()", d.context);
+  assert.equal(d.get("group3")["aria-pressed"], "true");
+});
 
 test("local diagnostics show byte values and missing data without inventing zeroes", async () => {
   const d = await dashboard();

@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
-test("LSA status, forwarding, sequence recovery and incomplete discovery", () => {
+function withMeshBinary(runTests) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "intercom-mesh-test-"));
   const headers = {
     "Arduino.h": `#pragma once
@@ -67,6 +67,21 @@ esp_err_t esp_now_set_peer_rate_config(const uint8_t*, esp_now_rate_config_t*);`
     const build = spawnSync("g++", ["-std=c++11", "-I", dir, "-I", root,
       path.join(__dirname, "mesh_status.cpp"), "-o", exe], { encoding: "utf8" });
     assert.equal(build.status, 0, build.stderr || build.error?.message);
+    runTests(exe);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("talk-group frames relay independently of group and validate at destination", () => {
+  withMeshBinary(exe => {
+    const result = spawnSync(exe, ["talk-group"], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr || result.error?.message);
+  });
+});
+
+test("LSA status, forwarding, sequence recovery and incomplete discovery", () => {
+  withMeshBinary(exe => {
     for (const mode of ["neighbor", "jitter"]) {
       const result = spawnSync(exe, [mode], { encoding: "utf8" });
       assert.equal(result.status, 0, `${mode}: ${result.stderr || result.error?.message}`);
@@ -85,7 +100,5 @@ esp_err_t esp_now_set_peer_rate_config(const uint8_t*, esp_now_rate_config_t*);`
       const init = spawnSync(exe, [mode], { encoding: "utf8" });
       assert.equal(init.status, 0, init.stderr || init.error?.message);
     }
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  });
 });

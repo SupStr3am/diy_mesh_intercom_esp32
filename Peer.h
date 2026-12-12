@@ -16,6 +16,11 @@ class Peer {
         volatile uint8_t rxTail = 0;
         RxMessageSlot rxRing[RX_RING_SLOTS] = {};
         portMUX_TYPE rxRingMux = portMUX_INITIALIZER_UNLOCKED;
+        uint8_t rxStreamGroup = 0;
+        uint32_t rxStreamRevision = 0;
+        uint16_t rxNewestSequence = 0;
+        bool rxNewestSequenceValid = false;
+        unsigned long rxNewestSequenceTime = 0;
         uint8_t nextHopTo[6]; // MAC address of the next hop to reach this peer.
         uint8_t lastLSASequence = 0;
         bool hasLSA = false;
@@ -35,12 +40,16 @@ class Peer {
         uint8_t plcFramesLeft = 0;
         bool rxSequenceValid = false;
         uint16_t rxExpectedSequence = 0;
+        uint32_t playbackGroupState = UINT32_MAX;
+        uint32_t playbackStreamRevision = 0;
 
         Peer(mac_addr mac, bool direct);
         bool popRxMessage(struct_message &out);
-        void resetRxSequence() { rxSequenceValid = false; }
+        void resetRxSequence();
         int rxQueueCount();
         bool pushRxMessage(struct_message &in);
+        void getRxStream(uint8_t& group, uint32_t& revision);
+        void clearRxMessages();
         // Returns true if the peer just became directly reachable.
         bool markDirect();
         bool processDirectHealthMessage(health_message &msg);

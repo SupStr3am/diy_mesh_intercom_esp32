@@ -22,18 +22,21 @@ The encoder's CLK/DT inputs require external pull-ups. The battery measurement a
 
 ## Controls
 
-Press the encoder button in quick succession (at most 500 ms between presses):
+Press the encoder button in quick succession (at most 2 seconds between presses):
 
 | Presses | Action |
 | --- | --- |
 | 1 | Show output volume; turn the encoder to adjust |
 | 2 | Show microphone gain; turn the encoder to adjust |
 | 3 | Show battery level |
+| 4 | Select talk group; turn to preview, then wait for the window to close |
 
-Hold the encoder button for 5 seconds to toggle the dashboard access point.
+Release the encoder button after holding it for at least 5 seconds but less than 10 seconds to toggle the dashboard access point. Hold it for 10 seconds to reset output volume and microphone gain to their defaults and talk group to 1; the LEDs confirm the reset. This does not restart the device or erase dashboard credentials or other settings.
 The first press still selects output volume immediately.
 
-Volumes range from 1 to 50 and are saved in persistent storage. The three LEDs show a volume bar, mirrored for microphone gain. Battery LEDs 3, 2, and 1 light at 25%, 50%, and 75%, respectively. The physical mute switch mutes the microphone; startup, mute, and unmute play short tones. On dashboard activation the LEDs climb from 1 to 123, then flash three times. On deactivation they flash three times, then descend from 123 to 1 and turn off before the normal LED display resumes.
+Volumes range from 0 to 60 and default to 20. Volumes and the active talk group are saved in persistent storage. There are three talk groups, numbered 1 to 3; group 1 is the default. In group selection, the LED corresponding to the previewed group blinks. Turning wraps between groups 1 and 3. The selection becomes active when the window closes, initially after 5 seconds or 2 seconds after the last turn. A dashboard selection takes effect immediately and cancels any encoder preview.
+
+The three LEDs show a volume bar, mirrored for microphone gain. Battery LEDs 3, 2, and 1 light at 25%, 50%, and 75%, respectively. The physical mute switch mutes the microphone; startup, mute, and unmute play short tones. On dashboard activation the LEDs climb from 1 to 123, then flash three times. On deactivation they flash three times, then descend from 123 to 1 and turn off before the normal LED display resumes.
 
 When the displayed battery level falls to 10% or lower, a short warning plays once after any current tone. It re-arms when the displayed level rises above 10%. No warning sound plays if the device starts at 10% or lower; it must first rise above 10% and then fall again. Below 5%, all LEDs blink once per second, temporarily yielding to control displays and other LED indications.
 
@@ -64,9 +67,9 @@ The previous dashboard password was tracked in Git history: **replace it**, even
 
 ## Dashboard
 
-Hold the encoder button for 5 seconds to enable the AP. Connect to `IC_` followed by the device MAC address using the provisioned password, then open the captive portal or the address printed in the serial monitor. Only one Wi-Fi client is allowed.
+Hold the encoder button for 5 seconds and release before 10 seconds to enable the AP. Connect to `IC_` followed by the device MAC address using the provisioned password, then open the captive portal or the address printed in the serial monitor. Only one Wi-Fi client is allowed.
 
-The local view shows battery, microphone state, channel, uptime, MAC address, running firmware version, adjustable volumes, and memory/audio diagnostics for the connected device. Heap and stack values are in bytes; stack headroom is the minimum observed since boot, and decoder initialization failures are counted since boot. These are not a complete error log. The network view and topology map show discovered nodes and their most recently advertised status; stale or incomplete data is indicated. Network status is read-only. Hold the encoder button for 5 seconds again to disable the dashboard.
+The local view shows battery, microphone state, Wi-Fi channel, uptime, MAC address, running firmware version, adjustable volumes, talk group buttons, and memory/audio diagnostics for the connected device. Heap and stack values are in bytes; stack headroom is the minimum observed since boot, and decoder initialization failures are counted since boot. These are not a complete error log. The network view and topology map show discovered nodes and their most recently advertised status; stale or incomplete data is indicated. Network status is read-only. Hold the encoder button for 5 seconds and release before 10 seconds again to disable the dashboard.
 
 The dashboard uses HTTP, not HTTPS, and anyone connected to its AP can adjust local volumes. ESP-NOW mesh traffic is not encrypted. Use a unique password and do not rely on the system for confidential communication.
 
@@ -82,7 +85,9 @@ GitHub release tags must be `release-vMAJOR.MINOR.PATCH`. The release workflow e
 
 Nodes broadcast health messages every 500 ms and status/link advertisements every 5 seconds. A neighbour counts as direct while any frame from it (health, advertisement or audio) was heard within the last 3 seconds; advertisements are considered stale after 30 seconds. ESP-NOW runs at 12 Mbit/s instead of the 1 Mbit/s default so that audio from four or more devices does not saturate the channel; audio is only relayed through other nodes when a peer is not heard directly. Audio is captured as 24 kHz mono and, while a peer is reachable, encoded in 40 ms Opus frames at a configured 32 kbit/s. Frames are not sent while the microphone expander is closed (`TX_SILENCE_SUPPRESSION`), and a receiver frees a talker's Opus decoder after 3 seconds of silence to save heap. Audio is routed to known peers with a hop limit, buffered for jitter (queues deeper than 5 packets are trimmed to keep latency low), and mixed for playback. The microphone expander reduces quiet background noise; its thresholds are configurable and may need headset-specific tuning.
 
-All devices must use compatible firmware and share the same Wi-Fi channel. The dashboard uses the mesh channel. Discovery and throughput are limited by ESP-NOW peer capacity, memory, radio conditions, and traffic; topology may be incomplete or temporarily stale. Known peer records and their audio decoders are retained until reboot, so many different devices appearing over time can exhaust resources. There is no guarantee that every advertised node is reachable.
+Only audio from the currently selected talk group is played. Nodes still send and relay audio for all groups, so a node in another group can relay between two matching nodes. Talk groups do not reduce mesh traffic and are not encryption or private channels.
+
+All devices must be updated to firmware supporting talk groups and share the same Wi-Fi channel. The audio packet format changed; mixed old and new firmware is unsupported and can break audio and relaying. Older nodes cannot enforce talk-group isolation. The dashboard uses the mesh channel. Discovery and throughput are limited by ESP-NOW peer capacity, memory, radio conditions, and traffic; topology may be incomplete or temporarily stale. Known peer records and their audio decoders are retained until reboot, so many different devices appearing over time can exhaust resources. There is no guarantee that every advertised node is reachable.
 
 ## Tests and troubleshooting
 
@@ -96,5 +101,5 @@ If your shell does not expand wildcards, pass the test filenames individually. T
 
 - Use the serial monitor at **115200 baud** for initialization, OTA, mesh, audio, and dashboard diagnostics.
 - If OTA is skipped, check the local baseline version, battery reading, update network, and partition scheme. A release must be newer than the running baseline.
-- If the dashboard will not start, verify local provisioning, password format, free heap, and the serial error; enable it by holding the encoder button for 5 seconds.
+- If the dashboard will not start, verify local provisioning, password format, free heap, and the serial error; enable it by holding the encoder button for 5 seconds and releasing before 10 seconds.
 - If nodes disconnect or audio fails, check power, headset/codec wiring, Wi-Fi channel and radio range, then test one node, two nodes, and a third joining. Record serial errors and dashboard heap/channel diagnostics for investigation.

@@ -30,6 +30,10 @@ h1{font-size:clamp(1.7rem,7vw,2.4rem);letter-spacing:-.04em;margin:8px 0 5px}
 .unit{font-size:.85rem;font-weight:500;letter-spacing:0;color:#a7a9ae}
 .volume-slider{display:block;width:100%;margin:16px 0 0;accent-color:#9fe5ba;cursor:pointer}
 .volume-status{min-height:1.5em;margin-top:8px}
+.group-buttons{display:flex;gap:8px;margin-top:14px}
+.group-buttons button{flex:1;padding:10px;border:1px solid #63676b;border-radius:12px;background:#25282a;color:#f5f5f5;font:inherit;cursor:pointer}
+.group-buttons button[aria-pressed="true"]{background:#405e4c;border-color:#9fe5ba}
+.group-buttons button:focus-visible{outline:2px solid #9fe5ba;outline-offset:2px}
 .row{display:flex;justify-content:space-between;gap:16px;align-items:center}
 .row+.row{border-top:1px solid #303236;margin-top:16px;padding-top:16px}
 .reading{font-size:.95rem;font-weight:600;text-align:right;overflow-wrap:anywhere}
@@ -74,6 +78,8 @@ footer{color:#85898e;font-size:.75rem;line-height:1.6;margin-top:24px}
 <input id="networkViewTab" type="radio" name="dashboardView" value="network"><label for="networkViewTab">Network</label>
 <span class="switch-indicator" aria-hidden="true"></span></div></div></header>
 <div class="grid" id="localView">
+<section class="card wide"><div class="label">Talk group</div><div class="group-buttons" role="group" aria-label="Talk group">
+<button id="group1" type="button" aria-pressed="false">Group 1</button><button id="group2" type="button" aria-pressed="false">Group 2</button><button id="group3" type="button" aria-pressed="false">Group 3</button></div><div class="note volume-status" id="groupStatus" role="status" aria-live="polite"></div></section>
 <section class="card"><div class="label">Output volume</div><div class="value"><span id="output">--</span> <span class="unit" id="outputMax"></span></div><input id="outputSlider" class="volume-slider" type="range" min="1" max="50" step="1" value="25" aria-label="Output volume"><div class="note volume-status" id="outputStatus" role="status" aria-live="polite"></div></section>
 <section class="card"><div class="label">Microphone gain</div><div class="value"><span id="mic">--</span> <span class="unit" id="micMax"></span></div><input id="micSlider" class="volume-slider" type="range" min="1" max="50" step="1" value="25" aria-label="Microphone gain"><div class="note volume-status" id="micStatus" role="status" aria-live="polite"></div></section>
 <section class="card"><div class="label">Microphone</div><div id="mute" class="value small-value">--</div><div class="note">Physical mute switch</div></section>
@@ -109,6 +115,16 @@ function duration(seconds){const h=Math.floor(seconds/3600),m=Math.floor(seconds
 let localMac="";
 let localData=null,topologyData=null,topologyAt=0,localError=false,topologyError=false;
 const lastVolumes={output:null,mic:null};
+function showGroup(group){for(const n of [1,2,3])$("group"+n).setAttribute("aria-pressed",String(n===group))}
+async function submitGroup(group){
+ const status=$("groupStatus");status.textContent="Saving...";
+ try{
+  const response=await fetch("/api/talk-group",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:"group="+group});
+  if(!response.ok)throw new Error("group");
+  showGroup(group);status.textContent="Updated";
+ }catch(e){status.textContent="Update failed"}
+}
+for(const n of [1,2,3])$("group"+n).addEventListener("click",()=>submitGroup(n));
 const ns="http://www.w3.org/2000/svg";
 function svgElement(name,attrs){const element=document.createElementNS(ns,name);for(const [key,value] of Object.entries(attrs))element.setAttribute(key,value);return element}
 for(const id of ["localViewTab","networkViewTab"])$(id).addEventListener("change",()=>{
@@ -230,6 +246,7 @@ async function refresh(){
   if(!response.ok)throw new Error("status");
   const d=await response.json();
   localData=d;localError=false;
+  showGroup(d.talkGroup);
   $("outputMax").textContent="/ "+d.maxVolume; $("micMax").textContent="/ "+d.maxVolume;
   for(const kind of ["output","mic"]){
    const slider=$(kind+"Slider");

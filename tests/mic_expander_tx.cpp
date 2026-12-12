@@ -27,6 +27,7 @@ public:
     bool muted = false;
     bool isMicMuted() const { return muted; }
     int getMicVolume() const { return volume; }
+    uint8_t getTalkGroup() const { return 2; }
 };
 
 class Encoder {
@@ -99,6 +100,7 @@ int main() {
     capturedLevel = 1200;
     manager.processTxAudio();
     assert(manager.meshManager.published == atSilence + 1);
+    assert(manager.txMessage.talkGroup == 2 && manager.txMessage.protocol == AUDIO_PROTOCOL_VERSION);
     return 0;
 #endif
     HardwareControls quiet;
@@ -117,6 +119,7 @@ int main() {
     assert(first.enc.frames[19].back() < 60);
     assert(first.enc.frames.back().back() == 2400);
     assert(first.meshManager.published == 23);
+    assert(first.txMessage.talkGroup == 2 && first.txMessage.protocol == AUDIO_PROTOCOL_VERSION);
 
     quiet.muted = true;
     first.processTxAudio();
@@ -148,9 +151,9 @@ int main() {
     HardwareControls maximum;
     maximum.volume = MAX_VOLUME;
     AudioManager atMaximumVolume(maximum);
-    capturedLevel = 8000;
+    capturedLevel = 5000;
     atMaximumVolume.processTxAudio();
-    assert(atMaximumVolume.enc.frames.back().back() == 32000);
+    assert(atMaximumVolume.enc.frames.back().back() == 30000);
 
     HardwareControls loudInput;
     AudioManager saturated(loudInput);

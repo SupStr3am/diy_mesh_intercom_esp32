@@ -12,6 +12,7 @@ class WebDashboard {
         struct Snapshot {
             int outputVolume = DEFAULT_VOLUME;
             int micVolume = DEFAULT_VOLUME;
+            uint8_t talkGroup = DEFAULT_TALK_GROUP;
             int batteryPercentage = -1;
             bool muted = false;
             uint32_t batteryAgeSeconds = 0;
@@ -43,6 +44,7 @@ class WebDashboard {
         static esp_err_t redirectToPortal(httpd_req_t* request);
         static esp_err_t serveStatus(httpd_req_t* request);
         static esp_err_t serveVolume(httpd_req_t* request);
+        static esp_err_t serveTalkGroup(httpd_req_t* request);
         static esp_err_t serveTopology(httpd_req_t* request);
 
     public:

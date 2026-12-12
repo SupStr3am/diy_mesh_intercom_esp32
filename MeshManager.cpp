@@ -203,6 +203,12 @@ void MeshManager::onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *d
         return;
     }
 
+    if (msg->protocol != AUDIO_PROTOCOL_VERSION ||
+        msg->talkGroup < MIN_TALK_GROUP || msg->talkGroup > MAX_TALK_GROUP) {
+        Serial.println("Invalid audio protocol or talk group");
+        return;
+    }
+
     portENTER_CRITICAL(&topologyMux);
     ++diagnostics.audioReceived;
     portEXIT_CRITICAL(&topologyMux);

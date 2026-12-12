@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
-test("microphone expander and transmit integration", () => {
+function runExpanderCases(cases) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "intercom-expander-test-"));
   try {
     fs.writeFileSync(path.join(dir, "Arduino.h"), "#pragma once\n#include <cstdint>\n#include <cstddef>\n");
@@ -20,9 +20,7 @@ test("microphone expander and transmit integration", () => {
     const end = source.indexOf("void AudioManager::processRxAudio()", start);
     assert.ok(start >= 0 && end > start, "audio transmit handler not found");
     fs.writeFileSync(path.join(dir, "mic_expander_tx.inc"), source.slice(start, end));
-    for (const [name, defines] of [["mic_expander.cpp", []],
-                                    ["mic_expander_tx.cpp", ["-DTX_SILENCE_SUPPRESSION_ENABLED=0"]],
-                                    ["mic_expander_tx.cpp", ["-DTX_SILENCE_SUPPRESSION_ENABLED=1"]]]) {
+    for (const [name, defines] of cases) {
       const exe = path.join(dir, name + defines.join("") + ".exe");
       const build = spawnSync("g++", ["-std=c++11", "-Wall", "-Wextra", "-Werror", ...defines,
         "-I", dir, path.join(root, "MicExpander.cpp"),
@@ -34,4 +32,14 @@ test("microphone expander and transmit integration", () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+test("transmitted audio carries the active talk group", () => {
+  runExpanderCases([["mic_expander_tx.cpp", ["-DTX_SILENCE_SUPPRESSION_ENABLED=1"]]]);
+});
+
+test("microphone expander and transmit integration", () => {
+  runExpanderCases([["mic_expander.cpp", []],
+    ["mic_expander_tx.cpp", ["-DTX_SILENCE_SUPPRESSION_ENABLED=0"]],
+    ["mic_expander_tx.cpp", ["-DTX_SILENCE_SUPPRESSION_ENABLED=1"]]]);
 });

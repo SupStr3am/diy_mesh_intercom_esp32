@@ -89,6 +89,9 @@ void HardwareControls::showBatteryOnLeds() {
 }
 
 void HardwareControls::enterMode(DisplayMode mode) {
+    if (displayMode == DisplayMode::TalkGroup && mode != DisplayMode::TalkGroup) {
+        setTalkGroup(previewGroup);
+    }
     displayMode = mode;
     accumulator = 0;
 
@@ -116,6 +119,13 @@ void HardwareControls::enterMode(DisplayMode mode) {
             Serial.printf("Battery: %d%%\n", percentage);
             break;
         }
+        case DisplayMode::TalkGroup:
+            previewGroup = getTalkGroup();
+            groupBlinkOn = true;
+            groupBlinkTime = millis();
+            showTalkGroupOnLeds();
+            displayDeadline = millis() + VOLUME_VIEW_MS;
+            break;
         case DisplayMode::Idle:
             setLeds(0, 0, 0);
             break;
@@ -157,19 +167,33 @@ bool HardwareControls::requestMicVolumeFromWeb(int volume) {
     return true;
 }
 
+bool HardwareControls::requestTalkGroupFromWeb(int group) {
+    if (group < MIN_TALK_GROUP || group > MAX_TALK_GROUP) return false;
+    portENTER_CRITICAL(&webVolumeMux);
+    webTalkGroup = static_cast<uint8_t>(group);
+    webTalkGroupPending = true;
+    portEXIT_CRITICAL(&webVolumeMux);
+    return true;
+}
+
 void HardwareControls::applyPendingWebVolumeChanges() {
     bool outputPending;
     bool micPending;
     int outputVolume;
     int newMicVolume;
+    bool groupPending;
+    uint8_t newGroup;
 
     portENTER_CRITICAL(&webVolumeMux);
     outputPending = webOutputVolumePending;
     micPending = webMicVolumePending;
     outputVolume = webOutputVolume;
     newMicVolume = webMicVolume;
+    groupPending = webTalkGroupPending;
+    newGroup = webTalkGroup;
     webOutputVolumePending = false;
     webMicVolumePending = false;
+    webTalkGroupPending = false;
     portEXIT_CRITICAL(&webVolumeMux);
 
     bool changed = false;
@@ -190,6 +214,14 @@ void HardwareControls::applyPendingWebVolumeChanges() {
     if (changed) {
         saveVolumes();
     }
+    if (groupPending) {
+        if (displayMode == DisplayMode::TalkGroup) {
+            previewGroup = newGroup;
+            enterMode(DisplayMode::Idle);
+        } else {
+            setTalkGroup(newGroup);
+        }
+    }
 }
 
 void HardwareControls::updateEncoder() {
@@ -202,12 +234,27 @@ void HardwareControls::updateEncoder() {
     lastEncoderState = state;
 
     // Turning only changes a volume while its mode is active.
-    if (displayMode != DisplayMode::OutputVolume && displayMode != DisplayMode::MicVolume) {
+    if (displayMode != DisplayMode::OutputVolume && displayMode != DisplayMode::MicVolume &&
+        displayMode != DisplayMode::TalkGroup) {
         accumulator = 0;
         return;
     }
 
     if (accumulator < 4 && accumulator > -4) {
+        return;
+    }
+
+    if (displayMode == DisplayMode::TalkGroup) {
+        if (accumulator >= 4) {
+            previewGroup = previewGroup == MAX_TALK_GROUP ? MIN_TALK_GROUP : previewGroup + 1;
+        } else {
+            previewGroup = previewGroup == MIN_TALK_GROUP ? MAX_TALK_GROUP : previewGroup - 1;
+        }
+        accumulator = 0;
+        groupBlinkOn = true;
+        groupBlinkTime = millis();
+        showTalkGroupOnLeds();
+        displayDeadline = millis() + VOLUME_ACTIVE_MS;
         return;
     }
 
@@ -243,10 +290,11 @@ void HardwareControls::updateEncoderButton() {
     if (button == lastEncoderButton) {
         encoderButtonChanging = false;
         if (button == LOW && encoderHoldArmed &&
-            millis() - encoderHoldStart >= WEB_TOGGLE_HOLD_MS) {
+            millis() - encoderHoldStart >= SETTINGS_RESET_HOLD_MS) {
             encoderHoldArmed = false;
+            encoderResetDone = true;
             pressCount = 0;
-            webToggleRequested = true;
+            resetSettings();
         }
         return;
     }
@@ -268,6 +316,7 @@ void HardwareControls::updateEncoderButton() {
         const unsigned long now = millis();
         encoderHoldStart = now;
         encoderHoldArmed = true;
+        encoderResetDone = false;
         if (now - lastPressTime > MULTI_PRESS_WINDOW_MS) {
             pressCount = 0;
         }
@@ -276,15 +325,27 @@ void HardwareControls::updateEncoderButton() {
             pressCount++;
         }
 
-        // Each press acts immediately; presses beyond 3 are ignored.
+        // Each press acts immediately; presses beyond 4 are ignored.
         if (pressCount == 1) {
             enterMode(DisplayMode::OutputVolume);
         } else if (pressCount == 2) {
             enterMode(DisplayMode::MicVolume);
         } else if (pressCount == 3) {
             showBattery();
+        } else if (pressCount == 4) {
+            enterMode(DisplayMode::TalkGroup);
         }
     } else {
+        if (encoderHoldArmed && !encoderResetDone &&
+            encoderButtonChangeTime - encoderHoldStart >= SETTINGS_RESET_HOLD_MS) {
+            encoderResetDone = true;
+            pressCount = 0;
+            resetSettings();
+        } else if (encoderHoldArmed && !encoderResetDone &&
+                   encoderButtonChangeTime - encoderHoldStart >= WEB_TOGGLE_HOLD_MS) {
+            pressCount = 0;
+            webToggleRequested = true;
+        }
         encoderHoldArmed = false;
     }
 }
@@ -295,20 +356,27 @@ void HardwareControls::loadVolumes() {
         Serial.println("Volume storage initialization failed; using defaults");
         return;
     }
-    if (!preferences.isKey("volumes")) {
-        return;
+    if (preferences.isKey("volumes")) {
+        const uint32_t stored = preferences.getUInt("volumes", UINT32_MAX);
+        const int output = stored & 0xff;
+        const int mic = (stored >> 8) & 0xff;
+        if ((stored >> 16) != 0 || output < MIN_VOLUME || output > MAX_VOLUME ||
+            mic < MIN_VOLUME || mic > MAX_VOLUME) {
+            Serial.println("Invalid saved volume settings; using defaults");
+        } else {
+            outVolume = output;
+            micVolume = mic;
+            Serial.printf("Restored volumes: output %d, mic %d\n", output, mic);
+        }
     }
-    const uint32_t stored = preferences.getUInt("volumes", UINT32_MAX);
-    const int output = stored & 0xff;
-    const int mic = (stored >> 8) & 0xff;
-    if ((stored >> 16) != 0 || output < MIN_VOLUME || output > MAX_VOLUME ||
-        mic < MIN_VOLUME || mic > MAX_VOLUME) {
-        Serial.println("Invalid saved volume settings; using defaults");
-        return;
+    if (preferences.isKey("talk-group")) {
+        const uint32_t group = preferences.getUInt("talk-group", UINT32_MAX);
+        if (group >= MIN_TALK_GROUP && group <= MAX_TALK_GROUP) {
+            talkGroupState.store(group);
+        } else {
+            Serial.println("Invalid saved talk group; using default");
+        }
     }
-    outVolume = output;
-    micVolume = mic;
-    Serial.printf("Restored volumes: output %d, mic %d\n", output, mic);
 }
 
 void HardwareControls::saveVolumes() {
@@ -324,6 +392,50 @@ void HardwareControls::saveVolumes() {
     if (preferences.putUInt("volumes", stored) != sizeof(stored)) {
         Serial.println("Failed to save volume settings");
     }
+}
+
+void HardwareControls::saveTalkGroup() {
+    if (!preferencesOpen) preferencesOpen = preferences.begin("intercom", false);
+    if (!preferencesOpen) {
+        Serial.println("Talk group storage initialization failed; setting not saved");
+        return;
+    }
+    if (preferences.putUInt("talk-group", getTalkGroup()) != sizeof(uint32_t)) {
+        Serial.println("Failed to save talk group");
+    }
+}
+
+void HardwareControls::setTalkGroup(uint8_t group) {
+    if (getTalkGroup() == group) return;
+    const uint32_t oldState = talkGroupState.load();
+    talkGroupState.store(((oldState & ~0xffu) + 0x100u) | group);
+    saveTalkGroup();
+    Serial.printf("Talk group: %u\n", static_cast<unsigned>(group));
+}
+
+void HardwareControls::showTalkGroupOnLeds() {
+    setLeds(groupBlinkOn && previewGroup == 1 ? MAX_LED_BRIGHTNESS : 0,
+            groupBlinkOn && previewGroup == 2 ? MAX_LED_BRIGHTNESS : 0,
+            groupBlinkOn && previewGroup == 3 ? MAX_LED_BRIGHTNESS : 0);
+}
+
+void HardwareControls::resetSettings() {
+    portENTER_CRITICAL(&webVolumeMux);
+    webOutputVolumePending = false;
+    webMicVolumePending = false;
+    webTalkGroupPending = false;
+    portEXIT_CRITICAL(&webVolumeMux);
+    if (displayMode == DisplayMode::TalkGroup) previewGroup = DEFAULT_TALK_GROUP;
+    enterMode(DisplayMode::Idle);
+    outVolume = DEFAULT_VOLUME;
+    micVolume = DEFAULT_VOLUME;
+    setTalkGroup(DEFAULT_TALK_GROUP);
+    saveVolumes();
+    saveTalkGroup();
+    webToggleRequested = false;
+    // Reuse the existing three-flash LED animation.
+    showWebStatus(false);
+    Serial.println("Volumes and talk group reset");
 }
 
 void HardwareControls::updateMuteButton() {
@@ -353,6 +465,15 @@ void HardwareControls::updateMuteButton() {
 void HardwareControls::updateLeds() {
     if (displayMode != DisplayMode::Idle && (long)(millis() - displayDeadline) >= 0) {
         enterMode(DisplayMode::Idle);
+    }
+    if (displayMode == DisplayMode::TalkGroup &&
+        millis() - groupBlinkTime >= TALK_GROUP_BLINK_MS) {
+        const unsigned long steps = (millis() - groupBlinkTime) / TALK_GROUP_BLINK_MS;
+        groupBlinkTime += steps * TALK_GROUP_BLINK_MS;
+        if (steps % 2 != 0) {
+            groupBlinkOn = !groupBlinkOn;
+            showTalkGroupOnLeds();
+        }
     }
     if (webLedAnimating && millis() - webLedStepTime >= WEB_LED_STEP_MS) {
         webLedStepTime = millis();

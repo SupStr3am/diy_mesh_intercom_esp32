@@ -51,12 +51,31 @@ uint32_t esp_adc_cal_raw_to_voltage(uint32_t, const esp_adc_cal_characteristics_
       "Preferences.h": `#pragma once
 #include <cstdint>
 #include <cstddef>
+#ifdef CONTROL_SETTINGS_TEST
+#include <map>
+#include <string>
+#endif
 class Preferences {
 public:
     bool begin(const char*, bool) { return true; }
+#ifdef CONTROL_SETTINGS_TEST
+    static std::map<std::string, uint32_t>& values() {
+        static std::map<std::string, uint32_t> stored;
+        return stored;
+    }
+    bool isKey(const char* key) { return values().count(key) != 0; }
+    uint32_t getUInt(const char* key, uint32_t fallback) {
+        return isKey(key) ? values()[key] : fallback;
+    }
+    size_t putUInt(const char* key, uint32_t value) {
+        values()[key] = value;
+        return sizeof(uint32_t);
+    }
+#else
     bool isKey(const char*) { return false; }
     uint32_t getUInt(const char*, uint32_t fallback) { return fallback; }
     size_t putUInt(const char*, uint32_t) { return sizeof(uint32_t); }
+#endif
 };
 `
     };
@@ -67,11 +86,13 @@ public:
     }
     for (const [source, implementation] of [
       ["battery_warnings.cpp", "HardwareControls.cpp"],
+      ["talk_groups.cpp", "HardwareControls.cpp"],
       ["battery_sounds.cpp", "SoundEffects.cpp"]
     ]) {
       const exe = path.join(dir, `${source}.exe`);
+      const defines = source === "talk_groups.cpp" ? ["-DCONTROL_SETTINGS_TEST"] : [];
       const build = spawnSync("g++", ["-std=c++11", "-Wall", "-Wextra", "-Werror",
-        "-I", dir, "-I", root, path.join(root, implementation),
+        ...defines, "-I", dir, "-I", root, path.join(root, implementation),
         path.join(__dirname, source), "-o", exe], { encoding: "utf8" });
       assert.equal(build.status, 0, build.stderr || build.error?.message);
       const run = spawnSync(exe, [], { encoding: "utf8" });

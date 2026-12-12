@@ -443,6 +443,8 @@ void AudioManager::processTxAudio() {
     memset(txMessage.payload, 0, sizeof(txMessage.payload));
     memcpy(txMessage.source_mac, DEVICE_MAC.bytes, sizeof(DEVICE_MAC.bytes));
     txMessage.packetBytes = (uint8_t)packetBytes;
+    txMessage.talkGroup = controls != nullptr ? controls->getTalkGroup() : DEFAULT_TALK_GROUP;
+    txMessage.protocol = AUDIO_PROTOCOL_VERSION;
     memcpy(txMessage.payload, opusPacket, packetBytes);
 
     meshManager.publishMessage(txMessage);
@@ -461,6 +463,25 @@ void AudioManager::processRxAudio() {
         if (peer == nullptr) {
             continue;
         }
+
+        const uint32_t groupState = controls != nullptr ? controls->getTalkGroupState() : DEFAULT_TALK_GROUP;
+        uint8_t streamGroup;
+        uint32_t streamRevision;
+        peer->getRxStream(streamGroup, streamRevision);
+        const bool localChanged = peer->playbackGroupState != UINT32_MAX &&
+            peer->playbackGroupState != groupState;
+        if (peer->playbackGroupState != groupState || peer->playbackStreamRevision != streamRevision) {
+            if (localChanged) peer->clearRxMessages();
+            delete peer->decoder;
+            peer->decoder = nullptr;
+            peer->decoderRetryPending = false;
+            peer->rxPlaying = false;
+            peer->plcFramesLeft = 0;
+            peer->resetRxSequence();
+            peer->playbackGroupState = groupState;
+            peer->playbackStreamRevision = streamRevision;
+        }
+        if (streamGroup != static_cast<uint8_t>(groupState)) continue;
 
         if (!peer->rxPlaying) {
             if (peer->decoder != nullptr && millis() - peer->lastAudioTime >= RX_DECODER_IDLE_MS) {
@@ -535,6 +556,12 @@ void AudioManager::processRxAudio() {
         if (decodedFrames == 0 || decodedFrames > OPUS_FRAME_SAMPLES) {
             continue;
         }
+
+        uint8_t currentStreamGroup;
+        uint32_t currentStreamRevision;
+        peer->getRxStream(currentStreamGroup, currentStreamRevision);
+        if (currentStreamRevision != streamRevision || currentStreamGroup != streamGroup ||
+            (controls != nullptr && controls->getTalkGroupState() != groupState)) continue;
 
         for (size_t i = 0; i < decodedFrames; i++) {
             mixBuffer[i] += monoDecodedBuffer[i];
