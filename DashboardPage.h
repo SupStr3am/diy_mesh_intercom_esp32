@@ -59,11 +59,16 @@ h1{font-size:clamp(1.7rem,7vw,2.4rem);letter-spacing:-.04em;margin:8px 0 5px}
 .volume-fill{display:block;width:0;height:100%;background:#9fe5ba;border-radius:inherit}
 .network-note{margin:0 0 12px}
 .map-scroll{overflow:auto;margin:14px -8px 0}
-.map-scroll svg{display:block;width:100%;min-width:540px}
-.link{stroke:#65716c;stroke-width:2}.link.remote{stroke:#505257;stroke-dasharray:5 4}
-.node{fill:#292c2f;stroke:#63676b;stroke-width:1.5}.node.self{fill:#24362d;stroke:#9fe5ba}
-.node-label{fill:#e2e4e6;font:600 11px system-ui,sans-serif;text-anchor:middle}
-.node-kind{fill:#9aa0a6;font:10px system-ui,sans-serif;text-anchor:middle}
+.map-scroll svg{display:block;width:100%;min-width:480px}
+.link{stroke:#6b6f75;stroke-width:1.8;opacity:.75}.link.local{stroke:#9fe5ba;stroke-width:2.2;opacity:.9}
+.link.dim{opacity:.12}.link.active{opacity:1;stroke-width:3}
+.node-group{cursor:pointer;outline:none}.node-group.dim{opacity:.35}
+.node{fill:#292c2f;stroke:#63676b;stroke-width:2}.node.self{fill:#24362d;stroke:#9fe5ba}
+.node.stale{fill:#4a2622;stroke:#ffb1a6}.node.selected{stroke-width:4}
+.node-group:focus-visible .node{stroke:#fff}
+.node-label{fill:#e2e4e6;font:600 10.5px system-ui,sans-serif}.node-label.stale{fill:#ffb1a6}
+.card.stale{border-color:#ffb1a6}
+.links-list{display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:.78rem;font-weight:600;overflow-wrap:anywhere}
 footer{color:#85898e;font-size:.75rem;line-height:1.6;margin-top:24px}
 @media(max-width:480px){header{display:grid;grid-template-columns:minmax(0,1fr) auto}.header-actions{display:contents}.view-switch{grid-column:1/-1;justify-self:end}}
 @media(max-width:340px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}.card{padding:16px}}
@@ -147,6 +152,7 @@ function renderNetwork(){
  }
  if(localMac)nodes.delete(localMac);
  const entries=[{...(localData||{}),mac:localMac||"--",self:true},...[...nodes.values()].sort((a,b)=>a.mac.localeCompare(b.mac))];
+ const graph=buildGraph(topologyData);
  const elapsed=topologyData?Math.floor((performance.now()-topologyAt)/1000):0;
  for(const node of entries){
   const card=cardElement("section","card node-card","");
@@ -159,7 +165,19 @@ function renderNetwork(){
    const age=node.age+elapsed,stale=age>=topologyData.staleAfter;
    state=(topologyError?"Updates unavailable; ":stale?"Stale; ":"Updated ")+(topologyError||stale?"last update ":"")+duration(age)+" ago";
   }
-  card.append(cardElement("div","note node-status",state));
+  const links=graph?[...graph.adj.get(node.mac)||[]].sort():null;
+  const stale=links!==null&&links.length===0;
+  if(stale){card.classList.add("stale");state="No direct connections (stale). "+state}
+  const status=cardElement("div","note node-status",state);
+  if(stale)status.classList.add("red");
+  card.append(status);
+  const linkRow=cardElement("div","row","");
+  linkRow.append(cardElement("span","label","Direct links"));
+  const linkList=cardElement("span","links-list","");
+  if(links===null)linkList.textContent="--";
+  else if(!links.length){linkList.textContent="None";linkList.classList.add("red")}
+  else for(const mac of links)linkList.append(cardElement("span","",mac));
+  linkRow.append(linkList);card.append(linkRow);
   const rows=[
    ["Battery",node.battery==null||node.battery<0?"--":node.battery+"%",null],
    ["Output volume",node.output==null?"--":String(node.output),node.output],
@@ -204,36 +222,106 @@ for(const kind of ["output","mic"]){
  slider.addEventListener("input",()=>{$(kind).textContent=slider.value;$(kind+"Status").textContent=""});
  slider.addEventListener("change",()=>submitVolume(kind));
 }
-function drawTopology(data){
- if(!localMac)return;
- const ids=new Set([localMac]),edges=new Map();
- for(const node of data.nodes)ids.add(node.mac);
- function link(a,b,local){
+function buildGraph(data){
+ if(!localMac||!data)return null;
+ const adj=new Map([[localMac,new Set()]]),edges=new Map();
+ const touch=id=>{if(!adj.has(id))adj.set(id,new Set())};
+ function link(a,b){
   if(a===b)return;
-  ids.add(a);ids.add(b);
+  touch(a);touch(b);adj.get(a).add(b);adj.get(b).add(a);
   const key=[a,b].sort().join("|");
-  if(!edges.has(key)||local)edges.set(key,{a,b,local});
+  if(!edges.has(key))edges.set(key,{a,b,local:a===localMac||b===localMac});
  }
  for(const node of data.nodes){
-  if(node.direct)link(localMac,node.mac,true);
-  for(const neighbor of node.neighbors)if(neighbor!==localMac)link(node.mac,neighbor,false);
+  touch(node.mac);
+  if(node.direct)link(localMac,node.mac);
+  for(const neighbor of node.neighbors)link(node.mac,neighbor);
  }
- const ordered=[localMac,...[...ids].filter(id=>id!==localMac).sort()];
- const columns=3,width=600,rows=Math.ceil(ordered.length/columns),height=rows*100+20;
- const positions=new Map(ordered.map((id,i)=>[id,{x:100+(i%columns)*200,y:60+Math.floor(i/columns)*100}]));
+ return{adj,edges:[...edges.values()]};
+}
+// Nodes sit on a circle so a link can never pass behind another node; the order is
+// optimised to cut link crossings and keep connected nodes (clusters) next to each other.
+function circleOrder(graph){
+ const ids=[...graph.adj.keys()].filter(id=>id!==localMac).sort();
+ const seen=new Set([localMac]),order=[localMac];
+ for(const start of [localMac,...ids]){
+  if(seen.has(start))continue;
+  seen.add(start);order.push(start);
+  for(let i=order.indexOf(start);i<order.length;i++)
+   for(const n of [...graph.adj.get(order[i])].sort())if(!seen.has(n)){seen.add(n);order.push(n)}
+ }
+ const n=order.length;
+ if(n<4)return order;
+ const pairs=graph.edges.map(e=>[e.a,e.b]);
+ function cost(o){
+  const pos=new Map(o.map((id,i)=>[id,i]));
+  const ch=pairs.map(([a,b])=>{const p=pos.get(a),q=pos.get(b);return p<q?[p,q]:[q,p]});
+  let crossings=0,length=0;
+  for(let i=0;i<ch.length;i++){
+   const d=ch[i][1]-ch[i][0];length+=Math.min(d,n-d);
+   for(let j=i+1;j<ch.length;j++){
+    const [a,b]=ch[i],[c,d2]=ch[j];
+    if(a!==c&&a!==d2&&b!==c&&b!==d2&&((a<c&&c<b)!==(a<d2&&d2<b)))crossings++;
+   }
+  }
+  return crossings*1000+length;
+ }
+ let best=cost(order);
+ for(let pass=0;pass<8;pass++){
+  let improved=false;
+  for(let i=1;i<n;i++)for(let j=1;j<n;j++){
+   if(i===j)continue;
+   const moved=order.slice();moved.splice(j,0,moved.splice(i,1)[0]);
+   const c=cost(moved);
+   if(c<best){best=c;order.splice(0,n,...moved);improved=true}
+  }
+  for(let i=1;i<n;i++)for(let j=i+1;j<n;j++){
+   const swapped=order.slice();[swapped[i],swapped[j]]=[swapped[j],swapped[i]];
+   const c=cost(swapped);
+   if(c<best){best=c;order.splice(0,n,...swapped);improved=true}
+  }
+  if(!improved)break;
+ }
+ return order;
+}
+let layoutKey="",layoutOrder=[],selectedNode=null,lastGraph=null;
+function drawTopology(data){
+ const graph=buildGraph(data);
+ if(!graph)return;
+ lastGraph=graph;
+ const key=graph.edges.map(e=>[e.a,e.b].sort().join("|")).sort().join(",")+"#"+[...graph.adj.keys()].sort().join(",");
+ if(key!==layoutKey){layoutKey=key;layoutOrder=circleOrder(graph)}
+ const ordered=layoutOrder,n=ordered.length;
+ if(selectedNode&&!graph.adj.has(selectedNode))selectedNode=null;
+ const radius=n<2?0:Math.max(110,Math.min(210,n*16)),cx=330,cy=radius+60,width=660,height=cy+radius+60;
+ const positions=new Map(ordered.map((id,i)=>{
+  const angle=-Math.PI/2+2*Math.PI*i/n;
+  return[id,{x:cx+radius*Math.cos(angle),y:cy+radius*Math.sin(angle),cos:Math.cos(angle)}];
+ }));
  const svg=$("map");svg.replaceChildren();svg.setAttribute("viewBox",`0 0 ${width} ${height}`);
- for(const edge of edges.values()){
+ const linked=id=>selectedNode&&(id===selectedNode||graph.adj.get(selectedNode).has(id));
+ const sorted=[...graph.edges].sort((x,y)=>(x.local?1:0)-(y.local?1:0)).reverse();
+ for(const edge of sorted){
   const a=positions.get(edge.a),b=positions.get(edge.b);
-  svg.append(svgElement("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,class:edge.local?"link":"link remote"}));
+  const active=selectedNode&&(edge.a===selectedNode||edge.b===selectedNode);
+  svg.append(svgElement("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,class:"link"+(edge.local?" local":"")+(active?" active":selectedNode?" dim":"")}));
  }
  for(const id of ordered){
-  const p=positions.get(id),self=id===localMac,g=svgElement("g",{});
-  g.append(svgElement("ellipse",{cx:p.x,cy:p.y,rx:79,ry:30,class:self?"node self":"node"}));
-  const label=svgElement("text",{x:p.x,y:p.y+1,class:"node-label"});label.textContent=id;g.append(label);
-  const kind=svgElement("text",{x:p.x,y:p.y+17,class:"node-kind"});kind.textContent=self?"THIS DEVICE":"MESH NODE";g.append(kind);svg.append(g);
+  const p=positions.get(id),self=id===localMac,stale=graph.adj.get(id).size===0;
+  const g=svgElement("g",{class:"node-group"+(selectedNode&&!linked(id)?" dim":""),tabindex:"0",role:"button","aria-label":id+", "+graph.adj.get(id).size+" direct links"});
+  const title=svgElement("title",{});title.textContent=id+(stale?" - no direct connections (stale)":"");g.append(title);
+  g.append(svgElement("circle",{cx:p.x,cy:p.y,r:9,class:"node"+(self?" self":"")+(stale?" stale":"")+(id===selectedNode?" selected":"")}));
+  const side=Math.abs(p.cos)<.2?"middle":p.cos>0?"start":"end";
+  const dx=side==="middle"?0:p.cos>0?15:-15,dy=side==="middle"?(p.y<cy?-16:24):4;
+  const label=svgElement("text",{x:p.x+dx,y:p.y+dy,class:"node-label"+(stale?" stale":""),"text-anchor":side});
+  label.textContent=id+(self?" (this)":"");g.append(label);
+  const toggle=()=>{selectedNode=selectedNode===id?null:id;drawTopology(topologyData)};
+  g.addEventListener("click",toggle);
+  g.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();toggle()}});
+  svg.append(g);
  }
- $("mapCount").textContent=ordered.length+" "+(ordered.length===1?"node":"nodes");
- $("mapNote").textContent="Solid: direct to this device. Dashed: last reported links between other nodes. Scroll sideways to view.";
+ $("mapCount").textContent=n+" "+(n===1?"node":"nodes")+", "+graph.edges.length+" "+(graph.edges.length===1?"link":"links");
+ $("mapNote").textContent="Every line is a direct link. Green: to this device; grey: between other nodes. Red node: no direct connections (stale). Tap a node to highlight its links.";
 }
 async function refreshTopology(){
  try{const response=await fetch("/api/topology",{cache:"no-store"});if(!response.ok)throw new Error("topology");topologyData=await response.json();topologyAt=performance.now();topologyError=false;drawTopology(topologyData)}

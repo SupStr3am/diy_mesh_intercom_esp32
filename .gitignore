@@ -4,3 +4,4 @@ simulator
 FirmwareBuildVersion.h
 LocalConfig.h
 plan.md
+tools/dashboard-preview.html
